@@ -1,25 +1,28 @@
-import { HealthStatusResolver } from '@modules/health/domain/resolvers/HealthStatusResolver.ts';
-import { trace } from '@shared/infra/decorators/trace.ts';
-import { inject, injectable } from 'tsyringe';
-import { DEPENDENCIES } from '@/di/dependencies.ts';
-import type { HealthRepository } from '@/modules/health/domain/repositories/HealthRepository.ts';
-import type { CacheProvider } from '@/shared/domain/providers/CacheProvider/CacheProvider.ts';
-import type { CheckReadinessOutput } from './DTOs/CheckReadinessUseCaseDTO.ts';
+import type {
+  CheckReadinessOutput,
+  ComponentHealth,
+} from '@modules/health/application/usecases/DTOs/CheckReadinessUseCaseDTO';
+import { ReadinessReport } from '@modules/health/domain/models/ReadinessReport';
+import type { HealthRepository } from '@modules/health/domain/repositories/HealthRepository';
+import type { UseCase } from '@shared/application/UseCase';
+import type { CacheProvider } from '@shared/domain/providers/CacheProvider/CacheProvider';
 
-@injectable()
-class CheckReadinessUseCase {
+class CheckReadinessUseCase implements UseCase<void, CheckReadinessOutput> {
   constructor(
-    @inject(DEPENDENCIES.HealthRepository)
     private readonly healthRepository: HealthRepository,
-    @inject(DEPENDENCIES.CacheProvider)
     private readonly cacheProvider: CacheProvider,
   ) {}
 
-  @trace()
   async execute(): Promise<CheckReadinessOutput> {
     const [database, cache] = await Promise.all([this.healthRepository.ping(), this.cacheProvider.ping()]);
+    const report = ReadinessReport.fromChecks({ database, cache });
 
-    return HealthStatusResolver.resolve({ database, cache });
+    const components: Record<string, ComponentHealth> = {};
+    for (const [name, status] of Object.entries(report.componentStatuses())) {
+      components[name] = { status };
+    }
+
+    return { status: report.status, components };
   }
 }
 

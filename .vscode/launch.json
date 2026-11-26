@@ -5,7 +5,7 @@
       "name": "Debug Dev Server",
       "type": "bun",
       "request": "launch",
-      "program": "${workspaceFolder}/src/main.ts",
+      "program": "${workspaceFolder}/src/index.ts",
       "args": ["--hot"],
       "cwd": "${workspaceFolder}",
       "env": {},

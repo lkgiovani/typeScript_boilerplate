@@ -10,16 +10,34 @@ services:
       - VERSION=${VERSION}
       - DATABASE_URL=postgres://postgres:postgres@postgres:5432/boilerplate
       - PORT=3333
-      - JWT_SECRET=${JWT_SECRET}
-      - ADMIN_PASSWORD=${ADMIN_PASSWORD}
-      - ADMIN_EMAIL=${ADMIN_EMAIL}
+      - APP_BASE_URL=${APP_BASE_URL:-http://localhost:3333}
+      - JWT_ACCESS_SECRET=${JWT_ACCESS_SECRET}
+      - JWT_REFRESH_SECRET=${JWT_REFRESH_SECRET}
+      - JWT_ACCESS_EXPIRY_MIN=${JWT_ACCESS_EXPIRY_MIN:-15}
+      - JWT_REFRESH_EXPIRY_DAYS=${JWT_REFRESH_EXPIRY_DAYS:-7}
+      - JWT_ISSUER=${JWT_ISSUER:-saas-boilerplate}
       - REDIS_HOST=redis
       - REDIS_PORT=6379
       - REDIS_PASSWORD=${REDIS_PASSWORD}
+      - SMTP_HOST=mailhog
+      - SMTP_PORT=1025
+      - EMAIL_FROM=${EMAIL_FROM:-noreply@example.com}
+      - EMAIL_FROM_NAME=${EMAIL_FROM_NAME:-SaaS Boilerplate}
+      - PAYMENT_GATEWAY=${PAYMENT_GATEWAY:-stripe}
+      - STRIPE_SECRET_KEY=${STRIPE_SECRET_KEY}
+      - STRIPE_WEBHOOK_SECRET=${STRIPE_WEBHOOK_SECRET}
+      - OTEL_EXPORTER_OTLP_ENDPOINT=http://otel-collector:4318
     depends_on:
-      - postgres
-      - redis
-      - otel-collector
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      flyway:
+        condition: service_completed_successfully
+      otel-collector:
+        condition: service_started
+      mailhog:
+        condition: service_started
 
   postgres:
     image: postgres:17-alpine
@@ -31,6 +49,11 @@ services:
       - POSTGRES_DB=boilerplate
     volumes:
       - postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d boilerplate"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
 
   redis:
     image: redis:8-alpine
@@ -38,6 +61,33 @@ services:
       - "6379:6379"
     volumes:
       - redis-data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  # Applies /migrations (V<n>__name.sql) and exits. `make migrate` / `make migrate-info` reuse it.
+  flyway:
+    image: flyway/flyway:11
+    command: migrate
+    environment:
+      - FLYWAY_URL=jdbc:postgresql://postgres:5432/boilerplate
+      - FLYWAY_USER=postgres
+      - FLYWAY_PASSWORD=postgres
+      - FLYWAY_CONNECT_RETRIES=10
+    volumes:
+      - ./migrations:/flyway/sql:ro
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  # SMTP that catches every email (confirmation, password reset). UI at http://localhost:8025.
+  mailhog:
+    image: mailhog/mailhog:v1.0.1
+    ports:
+      - "1025:1025"
+      - "8025:8025"
 
   otel-collector:
     image: otel/opentelemetry-collector-contrib:0.146.0

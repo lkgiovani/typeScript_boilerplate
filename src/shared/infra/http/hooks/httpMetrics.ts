@@ -1,11 +1,19 @@
-import { parseContentLength } from '@shared/infra/functions/parse.ts';
-import { elapsedSeconds } from '@shared/infra/functions/time.ts';
+import { parseContentLength } from '@shared/infra/functions/parse';
+import { elapsedSeconds } from '@shared/infra/functions/time';
 import {
   httpServerActiveRequests,
   httpServerRequestBodySize,
   httpServerRequestDuration,
-} from '@shared/infra/metrics/opentelemetry/httpMetrics.ts';
+} from '@shared/infra/metrics/opentelemetry/httpMetrics';
+import type { FastifyRequest } from 'fastify';
 import fp from 'fastify-plugin';
+
+// Unmatched requests (404) share one label: using the raw URL would create one series per path.
+const UNMATCHED_ROUTE = 'UNMATCHED';
+
+function routeOf(request: FastifyRequest): string {
+  return request.routeOptions?.url ?? UNMATCHED_ROUTE;
+}
 
 type DurationAttributes = {
   method: string;
@@ -18,13 +26,13 @@ type RouteAttributes = {
   route: string;
 };
 
-const httpMetrics = fp(async (app) => {
+const httpMetrics = fp(async app => {
   app.addHook('onRequest', function httpMetricsOnRequest(request, _reply, done) {
     request.startTime = performance.now();
 
     const routeAttributes = getRouteAttributes({
       method: request.method,
-      route: request.routeOptions?.url ?? request.url,
+      route: routeOf(request),
     });
 
     httpServerActiveRequests.add(1, routeAttributes);
@@ -37,7 +45,7 @@ const httpMetrics = fp(async (app) => {
 
   app.addHook('onResponse', function httpMetricsOnResponse(request, reply, done) {
     const method = request.method;
-    const route = request.routeOptions?.url ?? request.url;
+    const route = routeOf(request);
     const elapsed = elapsedSeconds(request.startTime ?? 0);
     const status = reply.statusCode;
 

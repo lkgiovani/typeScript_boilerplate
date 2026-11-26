@@ -1,4 +1,4 @@
-import { env } from "./env.ts";
+import { env } from '@config/env';
 
 const loggerConfig = {
   level: env.LOG_LEVEL,

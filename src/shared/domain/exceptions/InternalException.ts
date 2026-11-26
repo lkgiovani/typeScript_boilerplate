@@ -1,9 +1,10 @@
-import { ExceptionCode } from '../enums/ExceptionCode.ts';
-import { BaseException } from './BaseException.ts';
+import { ExceptionCode } from '../enums/ExceptionCode';
+import { BaseException } from './BaseException';
 
+/** Unexpected failure. Always reportable; attach the original error with `withCause`. */
 class InternalException extends BaseException {
-  constructor(metadata?: Record<string, unknown>) {
-    super({ message: 'Internal Server Error', code: ExceptionCode.Internal, metadata, reportable: true });
+  constructor(message = 'Internal Server Error', metadata?: Record<string, unknown>) {
+    super({ message, code: ExceptionCode.Internal, metadata, reportable: true });
   }
 }
 

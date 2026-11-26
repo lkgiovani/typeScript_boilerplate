@@ -1,5 +1,8 @@
 {
   "$schema": "https://biomejs.dev/schemas/2.4.4/schema.json",
+  "files": {
+    "includes": ["**", "!**/*.html"]
+  },
   "assist": {
     "actions": {
       "source": {
@@ -48,7 +51,7 @@
   },
   "overrides": [
     {
-      "includes": ["src/bootstrap.ts"],
+      "includes": ["src/index.ts"],
       "assist": {
         "actions": {
           "source": {

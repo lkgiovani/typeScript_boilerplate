@@ -1,27 +1,27 @@
+import cookie from '@fastify/cookie';
 import cors from '@fastify/cors';
-import jwt from '@fastify/jwt';
 import fastifyRateLimit from '@fastify/rate-limit';
 import fp from 'fastify-plugin';
 
-import { env } from '@/config/env';
-
-export const securityPlugins = fp(async (app) => {
+export const securityPlugins = fp(async app => {
   app.register(cors, {
     origin: true,
+    credentials: true,
     methods: ['GET', 'POST', 'PUT', 'DELETE', 'PATCH', 'OPTIONS'],
     allowedHeaders: ['*'],
     exposedHeaders: ['*'],
   });
 
-  app.register(jwt, {
-    secret: env.JWT_SECRET,
-    decoratorName: 'jwt',
-  });
+  // Web clients receive the tokens in httpOnly cookies (`X-Auth-Mode: cookie`, see modules/auth).
+  app.register(cookie);
+
+  // Filled by the Authenticator hooks (shared/infra/http/auth/httpAuth.ts).
+  app.decorateRequest('principal', null);
 
   app.register(fastifyRateLimit, {
     max: 100,
     timeWindow: '1 minute',
-    keyGenerator: (req) => req.ip,
+    keyGenerator: req => req.ip,
     skipOnError: true,
   });
 });

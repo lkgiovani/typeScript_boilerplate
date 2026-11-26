@@ -1,16 +1,18 @@
-import { trace } from '@shared/infra/decorators/trace.ts';
+import type { CacheProvider } from '@shared/domain/providers/CacheProvider/CacheProvider';
+import { safe } from '@shared/infra/decorators/safe';
+import { trace } from '@shared/infra/decorators/trace';
 import { RedisClient } from 'bun';
-import { cacheConfig } from '@/config/redis';
-import type { CacheProvider } from '@/shared/domain/providers/CacheProvider/CacheProvider';
-import { safe } from '../../decorators/safe';
+
+interface RedisCacheConfig {
+  url: string;
+  maxRetries: number;
+}
 
 class RedisCacheProvider implements CacheProvider {
-  private client: RedisClient;
+  private readonly client: RedisClient;
 
-  constructor() {
-    this.client = new RedisClient(cacheConfig.host, {
-      maxRetries: cacheConfig.maxRetriesPerRequest,
-    });
+  constructor(config: RedisCacheConfig) {
+    this.client = new RedisClient(config.url, { maxRetries: config.maxRetries });
   }
 
   @trace()
@@ -43,6 +45,11 @@ class RedisCacheProvider implements CacheProvider {
   }
 
   @trace()
+  async exists(key: string): Promise<boolean> {
+    return this.client.exists(key);
+  }
+
+  @trace()
   async invalidate(key: string): Promise<void> {
     await this.client.del(key);
   }
@@ -55,4 +62,4 @@ class RedisCacheProvider implements CacheProvider {
   }
 }
 
-export { RedisCacheProvider };
+export { type RedisCacheConfig, RedisCacheProvider };

@@ -1,32 +1,18 @@
-import { BaseException } from '@shared/domain/exceptions/BaseException.ts';
-import { InternalException } from '@shared/domain/exceptions/InternalException.ts';
-import type { ErrorExceptionMapper } from '@shared/domain/mappers/ErrorExceptionMapper.ts';
+import { BaseException } from '@shared/domain/exceptions/BaseException';
+import { InternalException } from '@shared/domain/exceptions/InternalException';
+import type { ErrorExceptionMapper } from './ErrorExceptionMapper';
 
 class ExceptionMapperChain {
-  private readonly mappers: ErrorExceptionMapper[];
+  constructor(private readonly mappers: ErrorExceptionMapper[]) {}
 
-  constructor(mappers: ErrorExceptionMapper[]) {
-    this.mappers = mappers;
-  }
-
-  toException(code: string | number, error: unknown): BaseException {
+  toException(error: unknown): BaseException {
     if (error instanceof BaseException) return error;
 
-    for (const mapper of this.mappers) {
-      if (mapper.canHandle(code, error)) {
-        return mapper.toException(code, error);
-      }
-    }
+    const mapper = this.mappers.find(candidate => candidate.canHandle(error));
+    if (mapper) return mapper.toException(error);
 
-    if (error instanceof Error) {
-      return new InternalException({
-        message: error.message,
-        name: error.name,
-        stack: error.stack,
-      });
-    }
-
-    return new InternalException({ message: String(error) });
+    // Unknown errors get a generic message; the original goes to the logs as the cause.
+    return new InternalException().withCause(error);
   }
 }
 

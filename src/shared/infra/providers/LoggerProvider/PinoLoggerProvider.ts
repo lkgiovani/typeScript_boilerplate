@@ -1,41 +1,63 @@
-import { loggerConfig } from '@config/logger.ts';
+import { trace } from '@opentelemetry/api';
+import type { LoggerProvider } from '@shared/domain/providers/LoggerProvider/LoggerProvider';
+import { requestContextStorage } from '@shared/infra/context/requestContext';
 import pino, { type Logger } from 'pino';
-import { injectable } from 'tsyringe';
-import type { LoggerProvider } from '@/shared/domain/providers/LoggerProvider/LoggerProvider';
 
-@injectable()
+interface PinoLoggerConfig {
+  level: string;
+  serviceName: string;
+  serviceVersion: string;
+  environment: string;
+}
+
+/** Adds requestId/traceId/spanId to every log line so Grafana can link logs to traces (field `traceId`). */
+function correlationMixin(): Record<string, string> {
+  const fields: Record<string, string> = {};
+
+  const requestId = requestContextStorage.getStore()?.requestId;
+  if (requestId) fields.requestId = requestId;
+
+  const spanContext = trace.getActiveSpan()?.spanContext();
+  if (spanContext) {
+    fields.traceId = spanContext.traceId;
+    fields.spanId = spanContext.spanId;
+  }
+
+  return fields;
+}
+
 class PinoLoggerProvider implements LoggerProvider {
-  private logger!: Logger;
+  private constructor(private readonly logger: Logger) {}
 
-  constructor() {
+  static create(config: PinoLoggerConfig): PinoLoggerProvider {
     const prettyTransport = pino.transport({
       target: 'pino-pretty',
-      level: loggerConfig.level,
+      level: config.level,
       options: {
-        ignore: 'requestId,traceId',
+        ignore: 'requestId,traceId,spanId',
       },
     });
 
     const otelTransport = pino.transport({
       target: 'pino-opentelemetry-transport',
-      level: loggerConfig.level,
+      level: config.level,
       options: {
-        loggerName: loggerConfig.serviceName,
-        serviceVersion: loggerConfig.serviceVersion,
+        loggerName: config.serviceName,
+        serviceVersion: config.serviceVersion,
         resourceAttributes: {
-          'service.name': loggerConfig.serviceName,
-          'service.version': loggerConfig.serviceVersion,
-          'deployment.environment.name': loggerConfig.environment,
+          'service.name': config.serviceName,
+          'service.version': config.serviceVersion,
+          'deployment.environment.name': config.environment,
         },
       },
     });
 
     const multistream = pino.multistream([
-      { stream: prettyTransport, level: loggerConfig.level },
-      { stream: otelTransport, level: loggerConfig.level },
+      { stream: prettyTransport, level: config.level },
+      { stream: otelTransport, level: config.level },
     ]);
 
-    this.logger = pino({ level: loggerConfig.level }, multistream);
+    return new PinoLoggerProvider(pino({ level: config.level, mixin: correlationMixin }, multistream));
   }
 
   info(message: string, meta?: Record<string, unknown>): void {
@@ -60,9 +82,7 @@ class PinoLoggerProvider implements LoggerProvider {
   }
 
   child(bindings: Record<string, unknown>): LoggerProvider {
-    const child = Object.create(PinoLoggerProvider.prototype) as PinoLoggerProvider;
-    child.logger = this.logger.child(bindings);
-    return child;
+    return new PinoLoggerProvider(this.logger.child(bindings));
   }
 
   async flush(): Promise<void> {
@@ -72,4 +92,4 @@ class PinoLoggerProvider implements LoggerProvider {
   }
 }
 
-export { PinoLoggerProvider };
+export { type PinoLoggerConfig, PinoLoggerProvider };

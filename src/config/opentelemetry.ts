@@ -1,4 +1,4 @@
-import { env } from './env';
+import { env } from '@config/env';
 
 const opentelemetryConfig = {
   serviceName: env.SERVICE_NAME,

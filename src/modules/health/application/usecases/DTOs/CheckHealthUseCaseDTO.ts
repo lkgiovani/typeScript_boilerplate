@@ -1,4 +1,4 @@
-import type { HealthStatus } from '@/modules/health/domain/enums/HealthStatus.ts';
+import type { HealthStatus } from '@modules/health/domain/enums/HealthStatus';
 
 interface CheckHealthOutput {
   status: HealthStatus;

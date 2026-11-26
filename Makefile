@@ -1,4 +1,4 @@
-.PHONY: dev build start stop restart logs ps migrate health ready
+.PHONY: dev build start stop restart logs ps infra infra-stop migrate migrate-info health ready test test-watch typecheck lint
 
 # ── Dev ──────────────────────────────────────────────────────────────────────
 
@@ -28,21 +28,19 @@ ps:
 # ── Infra only (sem api) ──────────────────────────────────────────────────────
 
 infra:
-	docker compose up -d postgres redis otel-collector tempo loki prometheus grafana
+	docker compose up -d postgres redis flyway mailhog otel-collector tempo loki prometheus grafana
 
 infra-stop:
-	docker compose stop postgres redis otel-collector tempo loki prometheus grafana
+	docker compose stop postgres redis mailhog otel-collector tempo loki prometheus grafana
 
 # ── Migrations ───────────────────────────────────────────────────────────────
 
+# Flyway applies ./migrations (V<n>__description.sql). New migration = new file with the next version.
 migrate:
-	bunx typeorm migration:run -d src/shared/infra/persistence/data-source.ts
+	docker compose run --rm flyway migrate
 
-migrate-create:
-	bunx typeorm migration:create src/migrations/$(name)
-
-migrate-revert:
-	bunx typeorm migration:revert -d src/shared/infra/persistence/data-source.ts
+migrate-info:
+	docker compose run --rm flyway info
 
 # ── Health ────────────────────────────────────────────────────────────────────
 
@@ -59,3 +57,9 @@ test:
 
 test-watch:
 	bun test --watch
+
+typecheck:
+	bunx tsc --noEmit
+
+lint:
+	bunx biome check src test

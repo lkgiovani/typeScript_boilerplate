@@ -1,43 +1,50 @@
+import { opentelemetryConfig } from '@config/opentelemetry';
+import { metrics } from '@opentelemetry/api';
 import { OTLPMetricExporter } from '@opentelemetry/exporter-metrics-otlp-proto';
 import { OTLPTraceExporter } from '@opentelemetry/exporter-trace-otlp-proto';
 import { PgInstrumentation } from '@opentelemetry/instrumentation-pg';
 import { resourceFromAttributes } from '@opentelemetry/resources';
-import { PeriodicExportingMetricReader, MeterProvider } from '@opentelemetry/sdk-metrics';
+import { MeterProvider, PeriodicExportingMetricReader } from '@opentelemetry/sdk-metrics';
 import { BatchSpanProcessor, NodeTracerProvider } from '@opentelemetry/sdk-trace-node';
-import { metrics } from '@opentelemetry/api';
 import { contextSpanProcessor } from '@shared/infra/processors/opentelemetry/contextSpanProcessor';
-import { opentelemetryConfig } from './config/opentelemetry';
 
-function setupInstrumentation() {
-  const resource = resourceFromAttributes({
-    'service.name': opentelemetryConfig.serviceName,
-    'service.version': opentelemetryConfig.serviceVersion,
-    'deployment.environment.name': opentelemetryConfig.deploymentEnvironment,
-  });
+// Runs on import. It MUST be the first import of src/index.ts: in ESM every import is evaluated
+// before the importing module's body, so a setup function called from index.ts would run after
+// meters (httpMetrics) and `pg` were already loaded, leaving them bound to the no-op providers.
 
-  const tracerProvider = new NodeTracerProvider({
-    resource,
-    spanProcessors: [contextSpanProcessor, new BatchSpanProcessor(new OTLPTraceExporter())],
-  });
+const resource = resourceFromAttributes({
+  'service.name': opentelemetryConfig.serviceName,
+  'service.version': opentelemetryConfig.serviceVersion,
+  'deployment.environment.name': opentelemetryConfig.deploymentEnvironment,
+});
 
-  tracerProvider.register();
+const tracerProvider = new NodeTracerProvider({
+  resource,
+  spanProcessors: [contextSpanProcessor, new BatchSpanProcessor(new OTLPTraceExporter())],
+});
 
-  const meterProvider = new MeterProvider({
-    resource,
-    readers: [
-      new PeriodicExportingMetricReader({
-        exporter: new OTLPMetricExporter(),
-      }),
-    ],
-  });
+tracerProvider.register();
 
-  metrics.setGlobalMeterProvider(meterProvider);
+const meterProvider = new MeterProvider({
+  resource,
+  readers: [
+    new PeriodicExportingMetricReader({
+      exporter: new OTLPMetricExporter(),
+    }),
+  ],
+});
 
-  new PgInstrumentation({
-    requestHook: span => {
-      span.setAttribute('db.statement', '');
-    },
-  }).enable();
+metrics.setGlobalMeterProvider(meterProvider);
+
+new PgInstrumentation({
+  requestHook: span => {
+    span.setAttribute('db.statement', '');
+  },
+}).enable();
+
+/** Flushes pending spans and metrics. */
+async function shutdownInstrumentation(): Promise<void> {
+  await Promise.allSettled([tracerProvider.shutdown(), meterProvider.shutdown()]);
 }
 
-export { setupInstrumentation };
+export { shutdownInstrumentation };

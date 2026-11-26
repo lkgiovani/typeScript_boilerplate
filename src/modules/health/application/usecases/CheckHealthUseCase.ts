@@ -1,10 +1,9 @@
-import { trace } from '@shared/infra/decorators/trace.ts';
-import { HealthStatus } from '@/modules/health/domain/enums/HealthStatus.ts';
-import type { CheckHealthOutput } from './DTOs/CheckHealthUseCaseDTO.ts';
+import type { CheckHealthOutput } from '@modules/health/application/usecases/DTOs/CheckHealthUseCaseDTO';
+import { HealthStatus } from '@modules/health/domain/enums/HealthStatus';
+import type { UseCase } from '@shared/application/UseCase';
 
-class CheckHealthUseCase {
-  @trace()
-  execute(): CheckHealthOutput {
+class CheckHealthUseCase implements UseCase<void, CheckHealthOutput> {
+  async execute(): Promise<CheckHealthOutput> {
     return {
       status: HealthStatus.Healthy,
       timestamp: new Date().toISOString(),
