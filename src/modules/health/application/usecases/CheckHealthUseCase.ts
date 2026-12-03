@@ -7,7 +7,6 @@ class CheckHealthUseCase implements UseCase<void, CheckHealthOutput> {
     return {
       status: HealthStatus.Healthy,
       timestamp: new Date().toISOString(),
-      uptime: process.uptime(),
     };
   }
 }

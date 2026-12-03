@@ -12,6 +12,8 @@ const stripeEvent = (type: string, object: Record<string, unknown> = {}) => ({
 describe('Stripe event mapper', () => {
   test.each([
     ['checkout.session.completed', GatewayEventType.CheckoutCompleted],
+    ['checkout.session.async_payment_succeeded', GatewayEventType.CheckoutCompleted],
+    ['checkout.session.expired', GatewayEventType.CheckoutExpired],
     ['invoice.paid', GatewayEventType.PaymentSucceeded],
     ['invoice.payment_failed', GatewayEventType.PaymentFailed],
     ['customer.subscription.updated', GatewayEventType.SubscriptionUpdated],
@@ -34,6 +36,22 @@ describe('Stripe event mapper', () => {
       gatewayCustomerRef: 'cus_1',
       gatewaySubscriptionRef: 'sub_1',
     });
+  });
+
+  test('a completed checkout counts as paid only with payment_status paid or no_payment_required', () => {
+    const settled = (paymentStatus?: string) =>
+      mapEvent(stripeEvent('checkout.session.completed', { id: 'cs_1', payment_status: paymentStatus })).paymentSettled;
+
+    expect(settled('paid')).toBe(true);
+    expect(settled('no_payment_required')).toBe(true);
+    expect(settled('unpaid')).toBe(false);
+    expect(settled(undefined)).toBe(false);
+  });
+
+  test('the event creation time is kept, to order deliveries', () => {
+    expect(mapEvent({ ...stripeEvent('invoice.paid'), created: 1_700_000_000 }).occurredAt).toEqual(
+      new Date(1_700_000_000_000),
+    );
   });
 
   test('invoice paid carries period and amount, with the subscription at the top level or under parent (basil API)', () => {

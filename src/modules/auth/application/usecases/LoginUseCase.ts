@@ -2,6 +2,7 @@ import { ensureNotBlocked } from '@modules/auth/application/services/ensureNotBl
 import { SessionIssuer } from '@modules/auth/application/services/SessionIssuer';
 import type { LoginInput, SessionOutput } from '@modules/auth/application/usecases/DTOs/AuthDTOs';
 import { AuthErrors } from '@modules/auth/domain/errors';
+import type { AuthPolicy } from '@modules/auth/domain/models/AuthPolicy';
 import type { TokenProvider } from '@modules/auth/domain/providers/TokenProvider';
 import type { RefreshTokenRepository } from '@modules/auth/domain/repositories/RefreshTokenRepository';
 import type { BlockChecker } from '@modules/security/contract/SecurityContract';
@@ -19,6 +20,7 @@ class LoginUseCase implements UseCase<LoginInput, SessionOutput> {
     tokens: TokenProvider,
     refreshTokens: RefreshTokenRepository,
     private readonly logger: LoggerProvider,
+    private readonly policy: AuthPolicy,
   ) {
     this.sessions = new SessionIssuer(tokens, refreshTokens);
   }
@@ -27,6 +29,8 @@ class LoginUseCase implements UseCase<LoginInput, SessionOutput> {
     if (!input.email || !input.password) throw AuthErrors.missingCredentials();
 
     const account = await this.accounts.authenticate(input.email, input.password);
+    // Checked after the password, so only the owner of the account learns why it was refused.
+    if (this.policy.requireEmailVerification && !account.emailVerified) throw AuthErrors.emailNotVerified();
     await ensureNotBlocked(this.blocks, account.id);
 
     const now = new Date();

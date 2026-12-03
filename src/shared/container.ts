@@ -3,6 +3,7 @@ import { emailConfig } from '@config/email';
 import { loggerConfig } from '@config/logger';
 import { cacheConfig } from '@config/redis';
 import type { UseCase } from '@shared/application/UseCase';
+import type { BackgroundTasks } from '@shared/domain/providers/BackgroundTasks/BackgroundTasks';
 import type { CacheProvider } from '@shared/domain/providers/CacheProvider/CacheProvider';
 import type { EmailProvider } from '@shared/domain/providers/EmailProvider/EmailProvider';
 import type { LoggerProvider } from '@shared/domain/providers/LoggerProvider/LoggerProvider';
@@ -10,6 +11,7 @@ import type { TxManager } from '@shared/domain/providers/TxManager/TxManager';
 import { instrument } from '@shared/infra/observability/instrument';
 import { createDataSource } from '@shared/infra/persistence/data-source';
 import { TypeORMTxManager } from '@shared/infra/persistence/transaction';
+import { InProcessBackgroundTasks } from '@shared/infra/providers/BackgroundTasks/InProcessBackgroundTasks';
 import { RedisCacheProvider } from '@shared/infra/providers/CacheProvider/RedisCacheProvider';
 import { SmtpEmailProvider } from '@shared/infra/providers/EmailProvider/SmtpEmailProvider';
 import { PinoLoggerProvider } from '@shared/infra/providers/LoggerProvider/PinoLoggerProvider';
@@ -38,6 +40,12 @@ container.register<TxManager>(SHARED_DEPENDENCIES.TxManager, {
 
 container.register<EmailProvider>(SHARED_DEPENDENCIES.EmailProvider, {
   useFactory: instanceCachingFactory(() => new SmtpEmailProvider(emailConfig)),
+});
+
+container.register<BackgroundTasks>(SHARED_DEPENDENCIES.BackgroundTasks, {
+  useFactory: instanceCachingFactory(
+    c => new InProcessBackgroundTasks(c.resolve<LoggerProvider>(SHARED_DEPENDENCIES.Logger)),
+  ),
 });
 
 /**

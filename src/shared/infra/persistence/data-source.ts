@@ -4,6 +4,8 @@ import { DataSource, type EntitySchema } from 'typeorm';
 interface DatabaseConfig {
   url: string;
   maxConnections: number;
+  /** Encrypts the connection and verifies the server certificate. An `sslmode` in the URL takes precedence. */
+  ssl: boolean;
 }
 
 /**
@@ -14,6 +16,7 @@ function createDataSource(config: DatabaseConfig, entities: EntitySchema[]): Dat
   return new DataSource({
     type: 'postgres',
     url: config.url,
+    ssl: config.ssl ? { rejectUnauthorized: true } : false,
     synchronize: false, // Schema is managed by Flyway (see /migrations)
     logging: false,
     // BIGSERIAL ids and COUNT(*) come back as numbers instead of strings.

@@ -1,3 +1,4 @@
+import type { HttpConfig } from '@config/http';
 import { authRoutes } from '@modules/auth/infra/http/authRoutes';
 import type { AuthController } from '@modules/auth/infra/http/controller/AuthController';
 import { AUTH_DEPENDENCIES } from '@modules/auth/token';
@@ -20,12 +21,17 @@ import type { FastifyPluginCallback } from 'fastify';
 import type { DependencyContainer } from 'tsyringe';
 
 /** Resolves each module's controller once, at startup, and mounts its routes. */
-function appRoutes(container: DependencyContainer): FastifyPluginCallback {
+function appRoutes(container: DependencyContainer, config: HttpConfig): FastifyPluginCallback {
   return (app, _options, done) => {
     const auth = container.resolve<Authenticator>(SHARED_DEPENDENCIES.Authenticator);
 
     app.register(healthRoutes(container.resolve<HealthController>(HEALTH_DEPENDENCIES.HealthController)));
-    app.register(authRoutes(container.resolve<AuthController>(AUTH_DEPENDENCIES.AuthController), auth));
+    app.register(
+      authRoutes(container.resolve<AuthController>(AUTH_DEPENDENCIES.AuthController), auth, {
+        ip: config.rateLimit.auth,
+        account: config.rateLimit.account,
+      }),
+    );
     app.register(userRoutes(container.resolve<UserController>(USERS_DEPENDENCIES.UserController), auth));
     app.register(securityRoutes(container.resolve<SecurityController>(SECURITY_DEPENDENCIES.SecurityController), auth));
     app.register(

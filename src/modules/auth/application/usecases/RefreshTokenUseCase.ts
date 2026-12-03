@@ -24,7 +24,10 @@ interface ReplayedToken {
   familyId: string;
 }
 
-type Exchange = { kind: 'rotated'; tokens: TokensOutput } | { kind: 'replayed'; replay: ReplayedToken };
+type Exchange =
+  | { kind: 'rotated'; tokens: TokensOutput }
+  | { kind: 'replayed'; replay: ReplayedToken }
+  | { kind: 'disabled' };
 
 /** Exchanges a refresh token for a new pair. Each token can be exchanged once; a replay revokes the whole family. */
 class RefreshTokenUseCase implements UseCase<RefreshTokenInput, TokensOutput> {
@@ -70,6 +73,12 @@ class RefreshTokenUseCase implements UseCase<RefreshTokenInput, TokensOutput> {
       }
 
       const account = await this.account(claims.userId);
+      if (!account.active) {
+        // A disabled account keeps no session: end them all. Returning commits the revocation; the
+        // rejection is raised after the transaction.
+        await this.refreshTokens.revokeAllForUser(account.id, now);
+        return { kind: 'disabled' };
+      }
       await ensureNotBlocked(this.blocks, account.id);
 
       try {
@@ -84,6 +93,7 @@ class RefreshTokenUseCase implements UseCase<RefreshTokenInput, TokensOutput> {
       await this.reportReplay(exchange.replay, input.client);
       throw AuthErrors.tokenReuseDetected();
     }
+    if (exchange.kind === 'disabled') throw AuthErrors.accountDisabled();
     return exchange.tokens;
   }
 

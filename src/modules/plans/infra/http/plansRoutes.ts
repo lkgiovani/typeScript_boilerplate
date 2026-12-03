@@ -118,7 +118,7 @@ function plansRoutes(
       {
         onRequest: [auth.required],
         schema: {
-          summary: 'Start a checkout at the payment gateway',
+          summary: 'Start a checkout at the payment gateway (return URLs must be on ALLOWED_RETURN_ORIGINS)',
           tags: ['Subscriptions'],
           security: bearer,
           body: subscribeBody,
@@ -126,6 +126,7 @@ function plansRoutes(
             200: checkoutResponse,
             400: BadRequestResponse,
             404: NotFoundResponse,
+            409: ConflictResponse,
             500: InternalErrorResponse,
             ...authenticated,
           },
@@ -156,7 +157,7 @@ function plansRoutes(
           summary: 'Cancel the active subscription',
           tags: ['Subscriptions'],
           security: bearer,
-          response: { 200: MessageResponse, 404: NotFoundResponse, ...authenticated },
+          response: { 200: MessageResponse, 404: NotFoundResponse, 500: InternalErrorResponse, ...authenticated },
         },
       },
       plans.cancelSubscription.bind(plans),

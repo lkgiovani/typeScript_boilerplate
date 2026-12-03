@@ -1,3 +1,4 @@
+import { PlansErrors } from '@modules/plans/domain/errors';
 import type {
   CheckoutResult,
   CreateCheckoutInput,
@@ -26,6 +27,7 @@ class MockPaymentGateway implements PaymentGateway, WebhookParser {
   readonly calls = {
     createCustomer: [] as CreateCustomerInput[],
     createCheckoutSession: [] as CreateCheckoutInput[],
+    expireCheckoutSession: [] as string[],
     cancelSubscription: [] as string[],
     getSubscriptionStatus: [] as string[],
     updatePaymentMethod: [] as UpdatePaymentMethodInput[],
@@ -41,6 +43,10 @@ class MockPaymentGateway implements PaymentGateway, WebhookParser {
   subscriptionStatus: SubscriptionStatusSnapshot = { status: undefined, cancelAtPeriodEnd: false };
   refundResult: RefundResult = { refundId: 're_mock_123', status: 'succeeded' };
   portalResult: PortalResult = { url: 'https://billing.example.com/mock/portal' };
+  /** Sessions reported as already paid by `expireCheckoutSession`; any other session is closed. */
+  completedCheckoutSessions = new Set<string>();
+  /** Owner of each charge; a refund of a charge listed here for another customer is refused. */
+  chargeCustomers: Record<string, string> = {};
   /** Makes the named operation fail with this error. */
   failures: Partial<Record<keyof MockPaymentGateway['calls'], Error>> = {};
 
@@ -58,6 +64,11 @@ class MockPaymentGateway implements PaymentGateway, WebhookParser {
     return { sessionId, sessionUrl: `https://checkout.example.com/mock/${sessionId}` };
   }
 
+  async expireCheckoutSession(sessionId: string): Promise<boolean> {
+    this.record('expireCheckoutSession', sessionId);
+    return !this.completedCheckoutSessions.has(sessionId);
+  }
+
   async cancelSubscription(subscriptionId: string): Promise<void> {
     this.record('cancelSubscription', subscriptionId);
   }
@@ -73,6 +84,8 @@ class MockPaymentGateway implements PaymentGateway, WebhookParser {
 
   async refundPayment(input: RefundInput): Promise<RefundResult> {
     this.record('refundPayment', input);
+    const owner = this.chargeCustomers[input.chargeId];
+    if (owner !== undefined && owner !== input.customerId) throw PlansErrors.chargeNotOfSubscription();
     return this.refundResult;
   }
 

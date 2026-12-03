@@ -41,9 +41,9 @@ class TypeORMVerificationTokenRepository implements VerificationTokenRepository 
   }
 
   @trace('auth.VerificationTokenRepository.lockEmailToken')
-  lockEmailToken(token: string): Promise<EmailVerificationToken> {
+  lockEmailToken(tokenHash: string): Promise<EmailVerificationToken> {
     return this.run('EmailVerificationToken', async () => {
-      const row = await this.emailTokens.findOne({ where: { token }, lock: { mode: 'pessimistic_write' } });
+      const row = await this.emailTokens.findOne({ where: { tokenHash }, lock: { mode: 'pessimistic_write' } });
       if (!row) throw AuthErrors.emailVerificationTokenNotFound();
       return EmailVerificationToken.restore(row);
     });
@@ -58,6 +58,13 @@ class TypeORMVerificationTokenRepository implements VerificationTokenRepository 
     });
   }
 
+  @trace('auth.VerificationTokenRepository.invalidateEmailTokens')
+  invalidateEmailTokens(userId: number, at: Date): Promise<void> {
+    return this.run('EmailVerificationToken', async () => {
+      await this.emailTokens.update({ userId, used: false }, { used: true, verifiedAt: at });
+    });
+  }
+
   @trace('auth.VerificationTokenRepository.addPasswordResetToken')
   addPasswordResetToken(token: PasswordResetToken): Promise<void> {
     return this.run('PasswordResetToken', async () => {
@@ -67,9 +74,9 @@ class TypeORMVerificationTokenRepository implements VerificationTokenRepository 
   }
 
   @trace('auth.VerificationTokenRepository.lockPasswordResetToken')
-  lockPasswordResetToken(token: string): Promise<PasswordResetToken> {
+  lockPasswordResetToken(tokenHash: string): Promise<PasswordResetToken> {
     return this.run('PasswordResetToken', async () => {
-      const row = await this.resetTokens.findOne({ where: { token }, lock: { mode: 'pessimistic_write' } });
+      const row = await this.resetTokens.findOne({ where: { tokenHash }, lock: { mode: 'pessimistic_write' } });
       if (!row) throw AuthErrors.passwordResetTokenNotFound();
       return PasswordResetToken.restore(row);
     });
@@ -81,6 +88,13 @@ class TypeORMVerificationTokenRepository implements VerificationTokenRepository 
       const { id, createdAt: _immutable, ...changes } = token.snapshot();
       const result = await this.resetTokens.update({ id }, changes);
       if (!result.affected) throw AuthErrors.passwordResetTokenNotFound();
+    });
+  }
+
+  @trace('auth.VerificationTokenRepository.invalidatePasswordResetTokens')
+  invalidatePasswordResetTokens(userId: number, at: Date): Promise<void> {
+    return this.run('PasswordResetToken', async () => {
+      await this.resetTokens.update({ userId, used: false }, { used: true, usedAt: at });
     });
   }
 }

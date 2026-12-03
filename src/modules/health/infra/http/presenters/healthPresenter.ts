@@ -9,7 +9,6 @@ function presentHealth(output: CheckHealthOutput): HealthResponse {
   return {
     status: output.status,
     timestamp: output.timestamp,
-    uptime: output.uptime,
   };
 }
 

@@ -4,8 +4,10 @@ import { CancelSubscriptionUseCase } from '@modules/plans/application/usecases/C
 import { CheckFeatureAccessUseCase } from '@modules/plans/application/usecases/CheckFeatureAccessUseCase';
 import { GetSubscriptionStatusUseCase } from '@modules/plans/application/usecases/GetSubscriptionStatusUseCase';
 import { HandleWebhookUseCase } from '@modules/plans/application/usecases/HandleWebhookUseCase';
+import { RefundPaymentUseCase } from '@modules/plans/application/usecases/RefundPaymentUseCase';
 import { SubscribeUseCase } from '@modules/plans/application/usecases/SubscribeUseCase';
 import { Plan } from '@modules/plans/domain/models/Plan';
+import { ReturnUrlPolicy } from '@modules/plans/domain/models/ReturnUrlPolicy';
 import { Subscription, SubscriptionStatus } from '@modules/plans/domain/models/Subscription';
 import { type GatewayEvent, GatewayEventType } from '@modules/plans/domain/providers/PaymentGateway';
 import { ExceptionCode } from '@shared/domain/enums/ExceptionCode';
@@ -43,19 +45,29 @@ function activeSubscription(userId = 7, planId = 1, gatewayId = 'sub_1'): Subscr
   return subscription;
 }
 
+const returnUrls = new ReturnUrlPolicy(['https://app.example.com']);
+const urls = { successUrl: 'https://app.example.com/ok', cancelUrl: 'https://app.example.com/cancel' };
+
+async function subscribeSetup(plans: Plan[] = [sellablePlan()]) {
+  const subscriptions = new InMemorySubscriptionRepository();
+  const customers = new InMemoryBillingCustomerRepository();
+  const gateway = new MockPaymentGateway('stripe');
+  const subscribe = new SubscribeUseCase(
+    await catalog(...plans),
+    subscriptions,
+    customers,
+    fakeAccounts({ id: 7, name: 'Ana', email: 'ana@example.com' }),
+    gateway,
+    returnUrls,
+    fakeLogger(),
+  );
+  return { subscriptions, customers, gateway, subscribe };
+}
+
 describe('SubscribeUseCase', () => {
-  test('creates the gateway customer once and reuses it', async () => {
-    const subscriptions = new InMemorySubscriptionRepository();
-    const customers = new InMemoryBillingCustomerRepository();
-    const gateway = new MockPaymentGateway('stripe');
-    const subscribe = new SubscribeUseCase(
-      await catalog(sellablePlan()),
-      subscriptions,
-      customers,
-      fakeAccounts({ id: 7, name: 'Ana', email: 'ana@example.com' }),
-      gateway,
-    );
-    const input = { userId: 7, planSlug: 'pro', successUrl: 's', cancelUrl: 'c' };
+  test('creates the gateway customer once and reuses it; a new checkout replaces the unpaid one', async () => {
+    const { subscriptions, customers, gateway, subscribe } = await subscribeSetup();
+    const input = { userId: 7, planSlug: 'pro', ...urls };
 
     const out = await subscribe.execute(input);
 
@@ -70,64 +82,104 @@ describe('SubscribeUseCase', () => {
       gatewayCustomerId: 'cus_mock_ana@example.com',
     });
 
+    gateway.nextCheckoutSessionId = 'cs_second';
     await subscribe.execute(input);
     expect(gateway.calls.createCustomer).toHaveLength(1);
+    expect(gateway.calls.expireCheckoutSession).toEqual(['cs_mock_session_123']);
     expect(gateway.calls.createCheckoutSession[1]).toMatchObject({
       customerId: 'cus_mock_ana@example.com',
       priceId: 'price_pro',
     });
+    expect(subscriptions.rows.map(sub => sub.status)).toEqual([
+      SubscriptionStatus.Expired,
+      SubscriptionStatus.Incomplete,
+    ]);
   });
 
   test('rejects a user already entitled without calling the gateway', async () => {
-    const subscriptions = new InMemorySubscriptionRepository();
+    const { subscriptions, gateway, subscribe } = await subscribeSetup();
     subscriptions.seed(activeSubscription());
-    const gateway = new MockPaymentGateway('stripe');
-    const subscribe = new SubscribeUseCase(
-      await catalog(sellablePlan()),
-      subscriptions,
-      new InMemoryBillingCustomerRepository(),
-      fakeAccounts(),
-      gateway,
-    );
 
-    await expect(subscribe.execute({ userId: 7, planSlug: 'pro', successUrl: 's', cancelUrl: 'c' })).rejects.toThrow(
+    await expect(subscribe.execute({ userId: 7, planSlug: 'pro', ...urls })).rejects.toThrow(
       'user already has an active subscription',
     );
     expect(gateway.calls.createCheckoutSession).toHaveLength(0);
   });
 
+  test('an earlier checkout paid meanwhile blocks a second one', async () => {
+    const { subscriptions, gateway, subscribe } = await subscribeSetup();
+    subscriptions.seed(Subscription.startCheckout(7, 1, 'stripe', 'cus_1', 'cs_paid'));
+    gateway.completedCheckoutSessions.add('cs_paid');
+
+    await expect(subscribe.execute({ userId: 7, planSlug: 'pro', ...urls })).rejects.toThrow(
+      'user already has an active subscription',
+    );
+    expect(gateway.calls.createCheckoutSession).toHaveLength(0);
+  });
+
+  test('concurrent checkouts: one wins, the other is a conflict and never reaches the gateway twice', async () => {
+    const { gateway, subscribe } = await subscribeSetup();
+
+    const results = await Promise.allSettled([
+      subscribe.execute({ userId: 7, planSlug: 'pro', ...urls }),
+      subscribe.execute({ userId: 7, planSlug: 'pro', ...urls }),
+    ]);
+
+    expect(results.filter(result => result.status === 'fulfilled')).toHaveLength(1);
+    expect(results.find(result => result.status === 'rejected')).toMatchObject({
+      reason: code(ExceptionCode.Conflict),
+    });
+    expect(gateway.calls.createCheckoutSession).toHaveLength(1);
+  });
+
+  test('a plan taken off the catalog cannot be sold', async () => {
+    const retired = sellablePlan();
+    retired.deactivate();
+    const { gateway, subscribe } = await subscribeSetup([retired]);
+
+    await expect(subscribe.execute({ userId: 7, planSlug: 'pro', ...urls })).rejects.toThrow('Plan not found');
+    expect(gateway.calls.createCheckoutSession).toHaveLength(0);
+  });
+
+  test('return URLs must be on an allowed origin', async () => {
+    const { gateway, subscribe } = await subscribeSetup();
+
+    for (const successUrl of [
+      'https://evil.example.com/ok',
+      'javascript:alert(1)',
+      'https://app.example.com.evil.io/',
+    ]) {
+      await expect(subscribe.execute({ userId: 7, planSlug: 'pro', ...urls, successUrl })).rejects.toThrow(
+        'return URL is not on an allowed origin',
+      );
+    }
+    expect(gateway.calls.createCheckoutSession).toHaveLength(0);
+  });
+
   test('a plan without gateway price cannot be sold', async () => {
     const free = Plan.create({ name: 'Free', slug: 'free', billingInterval: 'monthly', gatewayName: 'stripe' });
-    const gateway = new MockPaymentGateway('stripe');
-    const subscribe = new SubscribeUseCase(
-      await catalog(free),
-      new InMemorySubscriptionRepository(),
-      new InMemoryBillingCustomerRepository(),
-      fakeAccounts(),
-      gateway,
-    );
+    const { gateway, subscribe } = await subscribeSetup([free]);
 
-    await expect(subscribe.execute({ userId: 7, planSlug: 'free', successUrl: 's', cancelUrl: 'c' })).rejects.toThrow(
+    await expect(subscribe.execute({ userId: 7, planSlug: 'free', ...urls })).rejects.toThrow(
       code(ExceptionCode.InvalidArgument),
     );
     expect(gateway.calls.createCustomer).toHaveLength(0);
   });
 
-  test('a gateway failure is reportable and keeps the cause', async () => {
-    const gateway = new MockPaymentGateway('stripe');
+  test('a gateway failure is reportable, keeps the cause and frees the user for a retry', async () => {
+    const { subscriptions, gateway, subscribe } = await subscribeSetup();
     const cause = new Error('stripe down');
     gateway.failures.createCheckoutSession = cause;
-    const subscribe = new SubscribeUseCase(
-      await catalog(sellablePlan()),
-      new InMemorySubscriptionRepository(),
-      new InMemoryBillingCustomerRepository(),
-      fakeAccounts(),
-      gateway,
-    );
 
-    await expect(subscribe.execute({ userId: 7, planSlug: 'pro', successUrl: 's', cancelUrl: 'c' })).rejects.toThrow(
+    await expect(subscribe.execute({ userId: 7, planSlug: 'pro', ...urls })).rejects.toThrow(
       expect.objectContaining({ code: ExceptionCode.Internal, reportable: true, cause }),
     );
+    expect(subscriptions.rows.map(sub => sub.status)).toEqual([SubscriptionStatus.Expired]);
+
+    gateway.failures = {};
+    expect(await subscribe.execute({ userId: 7, planSlug: 'pro', ...urls })).toMatchObject({
+      sessionId: expect.any(String),
+    });
   });
 });
 
@@ -149,6 +201,7 @@ describe('HandleWebhookUseCase', () => {
     await deliver({
       type: GatewayEventType.CheckoutCompleted,
       gatewayEventId: 'evt_1',
+      paymentSettled: true,
       gatewayCustomerRef: 'cus_1',
       gatewaySubscriptionRef: 'sub_1',
     });
@@ -166,6 +219,7 @@ describe('HandleWebhookUseCase', () => {
     await deliver({
       type: GatewayEventType.CheckoutCompleted,
       gatewayEventId: 'evt_b',
+      paymentSettled: true,
       gatewayCustomerRef: 'cus_1',
       gatewayCheckoutSessionRef: 'cs_b',
     });
@@ -205,6 +259,7 @@ describe('HandleWebhookUseCase', () => {
     const event = {
       type: GatewayEventType.CheckoutCompleted,
       gatewayEventId: 'evt_3',
+      paymentSettled: true,
       gatewayCustomerRef: 'cus_1',
       gatewaySubscriptionRef: 'sub_1',
     };
@@ -256,6 +311,82 @@ describe('HandleWebhookUseCase', () => {
     });
   });
 
+  test('a completed checkout that is not paid yet links the subscription but grants nothing', async () => {
+    const { subscriptions, deliver } = setup();
+    subscriptions.seed(Subscription.startCheckout(7, 1, 'stripe', 'cus_1', 'cs_slip'));
+
+    await deliver({
+      type: GatewayEventType.CheckoutCompleted,
+      gatewayEventId: 'evt_unpaid',
+      gatewayCheckoutSessionRef: 'cs_slip',
+      gatewaySubscriptionRef: 'sub_slip',
+      paymentSettled: false,
+    });
+    expect(subscriptions.rows[0]?.snapshot()).toMatchObject({
+      status: SubscriptionStatus.Incomplete,
+      gatewaySubscriptionId: 'sub_slip',
+    });
+
+    await deliver({
+      type: GatewayEventType.PaymentSucceeded,
+      gatewayEventId: 'evt_paid',
+      gatewaySubscriptionRef: 'sub_slip',
+    });
+    expect(subscriptions.rows[0]?.status).toBe(SubscriptionStatus.Active);
+  });
+
+  test('an event older than the last one applied is ignored', async () => {
+    const { subscriptions, events, deliver } = setup();
+    subscriptions.seed(activeSubscription());
+
+    await deliver({
+      type: GatewayEventType.PaymentFailed,
+      gatewayEventId: 'evt_new',
+      gatewaySubscriptionRef: 'sub_1',
+      occurredAt: new Date('2026-05-02T00:00:00Z'),
+    });
+    await deliver({
+      type: GatewayEventType.PaymentSucceeded,
+      gatewayEventId: 'evt_old',
+      gatewaySubscriptionRef: 'sub_1',
+      occurredAt: new Date('2026-05-01T00:00:00Z'),
+    });
+
+    expect(subscriptions.rows[0]?.status).toBe(SubscriptionStatus.PastDue);
+    expect(events.get('stripe', 'evt_old')?.processed).toBe(true);
+  });
+
+  test('a canceled subscription is not revived by a late payment event', async () => {
+    const { subscriptions, deliver } = setup();
+    subscriptions.seed(activeSubscription());
+
+    await deliver({
+      type: GatewayEventType.SubscriptionCanceled,
+      gatewayEventId: 'evt_c',
+      gatewaySubscriptionRef: 'sub_1',
+    });
+    await deliver({
+      type: GatewayEventType.PaymentSucceeded,
+      gatewayEventId: 'evt_p',
+      gatewaySubscriptionRef: 'sub_1',
+    });
+
+    expect(subscriptions.rows[0]?.status).toBe(SubscriptionStatus.Canceled);
+  });
+
+  test('an expired checkout session expires its pending subscription only', async () => {
+    const { subscriptions, deliver } = setup();
+    subscriptions.seed(Subscription.startCheckout(7, 1, 'stripe', 'cus_1', 'cs_gone'));
+
+    await deliver({
+      type: GatewayEventType.CheckoutExpired,
+      gatewayEventId: 'evt_x',
+      gatewayCheckoutSessionRef: 'cs_gone',
+    });
+
+    expect(subscriptions.rows[0]?.status).toBe(SubscriptionStatus.Expired);
+  });
+
   test('unknown events and unknown subscriptions are acknowledged', async () => {
     const { events, logger, deliver } = setup();
 
@@ -273,11 +404,26 @@ describe('HandleWebhookUseCase', () => {
 });
 
 describe('subscription use cases', () => {
-  test('cancel proceeds locally when the gateway refuses', async () => {
+  test('cancel keeps the subscription active when the gateway refuses', async () => {
+    const subscriptions = new InMemorySubscriptionRepository();
+    subscriptions.seed(activeSubscription());
+    const gateway = new MockPaymentGateway('stripe');
+    gateway.failures.cancelSubscription = new Error('stripe down');
+    gateway.subscriptionStatus = { status: SubscriptionStatus.Active, cancelAtPeriodEnd: false };
+
+    await expect(
+      new CancelSubscriptionUseCase(subscriptions, gateway, fakeLogger()).execute({ userId: 7 }),
+    ).rejects.toThrow(expect.objectContaining({ code: ExceptionCode.Internal, reportable: true }));
+
+    expect(subscriptions.rows[0]?.status).toBe(SubscriptionStatus.Active);
+  });
+
+  test('cancel proceeds locally when the gateway already ended the subscription', async () => {
     const subscriptions = new InMemorySubscriptionRepository();
     subscriptions.seed(activeSubscription());
     const gateway = new MockPaymentGateway('stripe');
     gateway.failures.cancelSubscription = new Error('already canceled');
+    gateway.subscriptionStatus = { status: SubscriptionStatus.Canceled, cancelAtPeriodEnd: false };
     const logger = fakeLogger();
 
     await new CancelSubscriptionUseCase(subscriptions, gateway, logger).execute({ userId: 7 });
@@ -285,6 +431,23 @@ describe('subscription use cases', () => {
     expect(gateway.calls.cancelSubscription).toEqual(['sub_1']);
     expect(subscriptions.rows[0]?.status).toBe(SubscriptionStatus.Canceled);
     expect(logger.warnings).toHaveLength(1);
+  });
+
+  test('refund only a charge of the subscription customer', async () => {
+    const subscriptions = new InMemorySubscriptionRepository();
+    subscriptions.seed(activeSubscription());
+    const gateway = new MockPaymentGateway('stripe');
+    gateway.chargeCustomers = { ch_mine: 'cus_1', ch_other: 'cus_2' };
+    const refund = new RefundPaymentUseCase(subscriptions, gateway);
+
+    expect(await refund.execute({ subscriptionId: 1, chargeId: 'ch_mine' })).toEqual({
+      refundId: 're_mock_123',
+      status: 'succeeded',
+    });
+    expect(gateway.calls.refundPayment[0]).toMatchObject({ chargeId: 'ch_mine', customerId: 'cus_1' });
+    await expect(refund.execute({ subscriptionId: 1, chargeId: 'ch_other' })).rejects.toThrow(
+      'charge does not belong to this subscription',
+    );
   });
 
   test('status needs a gateway subscription', async () => {

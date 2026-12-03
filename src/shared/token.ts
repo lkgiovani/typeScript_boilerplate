@@ -4,6 +4,7 @@ const SHARED_DEPENDENCIES = {
   DataSource: Symbol.for('DataSource'),
   TxManager: Symbol.for('TxManager'),
   EmailProvider: Symbol.for('EmailProvider'),
+  BackgroundTasks: Symbol.for('BackgroundTasks'),
   /** Implemented by the auth module (shared/infra/http/auth/httpAuth.ts). */
   Authenticator: Symbol.for('Authenticator'),
   /** Multi-registration: each module registers its TypeORM EntitySchemas under this token. */

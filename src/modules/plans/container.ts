@@ -1,3 +1,4 @@
+import { paymentsConfig } from '@config/payments';
 import { CancelSubscriptionUseCase } from '@modules/plans/application/usecases/CancelSubscriptionUseCase';
 import { CheckFeatureAccessUseCase } from '@modules/plans/application/usecases/CheckFeatureAccessUseCase';
 import { CreateBillingPortalUseCase } from '@modules/plans/application/usecases/CreateBillingPortalUseCase';
@@ -34,6 +35,7 @@ import { RefundPaymentUseCase } from '@modules/plans/application/usecases/Refund
 import { SubscribeUseCase } from '@modules/plans/application/usecases/SubscribeUseCase';
 import { UpdatePaymentMethodUseCase } from '@modules/plans/application/usecases/UpdatePaymentMethodUseCase';
 import { UpdatePlanUseCase } from '@modules/plans/application/usecases/UpdatePlanUseCase';
+import { ReturnUrlPolicy } from '@modules/plans/domain/models/ReturnUrlPolicy';
 import type { PaymentGateway, WebhookParser } from '@modules/plans/domain/providers/PaymentGateway';
 import type { BillingCustomerRepository } from '@modules/plans/domain/repositories/BillingCustomerRepository';
 import type { PaymentEventRepository } from '@modules/plans/domain/repositories/PaymentEventRepository';
@@ -69,6 +71,8 @@ const dataSource = (c: DependencyContainer) => c.resolve<DataSource>(SHARED_DEPE
 const plans = (c: DependencyContainer) => c.resolve<PlanRepository>(PLANS.PlanRepository);
 const subscriptions = (c: DependencyContainer) => c.resolve<SubscriptionRepository>(PLANS.SubscriptionRepository);
 const gateway = (c: DependencyContainer) => c.resolve<PaymentGateway>(PLANS.PaymentGateway);
+const logger = (c: DependencyContainer) => c.resolve<LoggerProvider>(SHARED_DEPENDENCIES.Logger);
+const returnUrls = new ReturnUrlPolicy(paymentsConfig.allowedReturnOrigins);
 
 container.register<PlanRepository>(PLANS.PlanRepository, {
   useFactory: c => new TypeORMPlanRepository(dataSource(c)),
@@ -114,6 +118,8 @@ container.register<UseCase<SubscribeInput, SubscribeOutput>>(
         c.resolve<BillingCustomerRepository>(PLANS.BillingCustomerRepository),
         c.resolve<Accounts>(USERS_DEPENDENCIES.Accounts),
         gateway(c),
+        returnUrls,
+        logger(c),
       ),
   ),
 );
@@ -143,7 +149,10 @@ container.register<UseCase<UpdatePaymentMethodInput, void>>(
 );
 container.register<UseCase<CreateBillingPortalInput, CreateBillingPortalOutput>>(
   PLANS.CreateBillingPortalUseCase,
-  useCaseProvider('plans.create_billing_portal', c => new CreateBillingPortalUseCase(subscriptions(c), gateway(c))),
+  useCaseProvider(
+    'plans.create_billing_portal',
+    c => new CreateBillingPortalUseCase(subscriptions(c), gateway(c), returnUrls),
+  ),
 );
 container.register<UseCase<RefundPaymentInput, RefundPaymentOutput>>(
   PLANS.RefundPaymentUseCase,

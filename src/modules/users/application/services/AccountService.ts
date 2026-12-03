@@ -1,6 +1,7 @@
 import { toAccount } from '@modules/users/application/mappers/accountMapper';
 import type { Account, Accounts, RegisterAccountInput } from '@modules/users/contract/Accounts';
 import { MIN_PASSWORD_LENGTH, UsersErrors } from '@modules/users/domain/errors';
+import { normalizeEmail, tryNormalizeEmail } from '@modules/users/domain/models/Email';
 import { User, validatePassword } from '@modules/users/domain/models/User';
 import type { PasswordHasher } from '@modules/users/domain/providers/PasswordHasher';
 import type { UserRepository } from '@modules/users/domain/repositories/UserRepository';
@@ -17,26 +18,27 @@ class AccountService implements Accounts {
   async register(input: RegisterAccountInput): Promise<Account> {
     if (!input.name || !input.email || !input.password) throw UsersErrors.missingRegistrationFields();
     validatePassword(input.password);
-    await ensureEmailAvailable(this.users, input.email);
+    const email = normalizeEmail(input.email);
+    await ensureEmailAvailable(this.users, email);
 
-    const user = User.createLocal(input.name, input.email, await this.hashPassword(input.password));
+    const user = User.createLocal(input.name, email, await this.hashPassword(input.password));
     return toAccount(await this.users.add(user));
   }
 
   async authenticate(email: string, password: string): Promise<Account> {
-    let user: User;
-    try {
-      user = await this.users.getByEmail(email);
-    } catch (error) {
-      if (isNotFound(error)) throw UsersErrors.invalidCredentials();
-      throw error;
+    const user = await this.find(email);
+    const hash = user?.passwordHash ?? null;
+
+    if (user === null || hash === null) {
+      // No account or no local password: spend the work of a real verification, so the response time
+      // does not tell which emails are registered.
+      await this.hashPassword(password);
+      throw UsersErrors.invalidCredentials();
     }
+    if (!(await this.hasher.matches(hash, password))) throw UsersErrors.invalidCredentials();
 
+    // Checked after the password: only its owner learns that the account was disabled.
     user.ensureCanSignIn();
-
-    const hash = user.passwordHash;
-    if (hash === null || !(await this.hasher.matches(hash, password))) throw UsersErrors.invalidCredentials();
-
     return toAccount(user);
   }
 
@@ -45,7 +47,9 @@ class AccountService implements Accounts {
   }
 
   async getByEmail(email: string): Promise<Account> {
-    return toAccount(await this.users.getByEmail(email));
+    const user = await this.find(email);
+    if (user === null) throw UsersErrors.userNotFound();
+    return toAccount(user);
   }
 
   confirmEmail(id: number): Promise<void> {
@@ -70,6 +74,19 @@ class AccountService implements Accounts {
 
   recordAccess(id: number, at: Date): Promise<void> {
     return this.change(id, async user => user.recordAccess(at));
+  }
+
+  /** The user with that email (any letter case), or null. A malformed address matches no one. */
+  private async find(email: string): Promise<User | null> {
+    const normalized = tryNormalizeEmail(email);
+    if (normalized === null) return null;
+
+    try {
+      return await this.users.getByEmail(normalized);
+    } catch (error) {
+      if (isNotFound(error)) return null;
+      throw error;
+    }
   }
 
   /** Loads a user, applies a behavior and saves the result. */

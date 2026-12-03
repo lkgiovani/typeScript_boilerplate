@@ -55,21 +55,29 @@ class HandleWebhookUseCase implements UseCase<HandleWebhookInput, void> {
   private apply(gatewayName: string, event: GatewayEvent): Promise<void> {
     switch (event.type) {
       case GatewayEventType.CheckoutCompleted:
-        return this.onSubscription(this.byCheckout(gatewayName, event), sub =>
-          sub.activate(event.gatewaySubscriptionRef),
+        // Only a collected payment grants access; a delayed payment method only links the gateway
+        // subscription, and "payment succeeded" activates it later.
+        return this.onSubscription(this.byCheckout(gatewayName, event), event, sub =>
+          event.paymentSettled === true
+            ? sub.activate(event.gatewaySubscriptionRef)
+            : sub.linkGatewaySubscription(event.gatewaySubscriptionRef),
         );
+      case GatewayEventType.CheckoutExpired:
+        return this.onSubscription(this.bySession(gatewayName, event), event, sub => sub.expire());
       case GatewayEventType.PaymentSucceeded:
-        return this.onSubscription(this.byGatewaySubscription(gatewayName, event), sub =>
+        return this.onSubscription(this.byGatewaySubscription(gatewayName, event), event, sub =>
           sub.confirmPayment(event.currentPeriodStart, event.currentPeriodEnd),
         );
       case GatewayEventType.PaymentFailed:
-        return this.onSubscription(this.byGatewaySubscription(gatewayName, event), sub => sub.markPastDue());
+        return this.onSubscription(this.byGatewaySubscription(gatewayName, event), event, sub => sub.markPastDue());
       case GatewayEventType.SubscriptionUpdated:
-        return this.onSubscription(this.byGatewaySubscription(gatewayName, event), sub =>
+        return this.onSubscription(this.byGatewaySubscription(gatewayName, event), event, sub =>
           sub.syncFromGateway(event.status, event.cancelAtPeriodEnd),
         );
       case GatewayEventType.SubscriptionCanceled:
-        return this.onSubscription(this.byGatewaySubscription(gatewayName, event), sub => sub.cancel(new Date()));
+        return this.onSubscription(this.byGatewaySubscription(gatewayName, event), event, sub =>
+          sub.cancel(new Date()),
+        );
       default:
         // Events with no local meaning are acknowledged so the gateway stops retrying.
         this.logger.info('gateway event with no local effect', {
@@ -99,6 +107,13 @@ class HandleWebhookUseCase implements UseCase<HandleWebhookInput, void> {
     };
   }
 
+  /** By the checkout session only: an expired session must not touch another checkout of the customer. */
+  private bySession(gatewayName: string, event: GatewayEvent): SubscriptionLookup | undefined {
+    const sessionId = event.gatewayCheckoutSessionRef;
+    if (!sessionId) return undefined;
+    return () => this.subscriptions.getByCheckoutSessionId(gatewayName, sessionId);
+  }
+
   private byCustomer(gatewayName: string, event: GatewayEvent): SubscriptionLookup | undefined {
     const customerId = event.gatewayCustomerRef;
     if (!customerId) return undefined;
@@ -114,9 +129,12 @@ class HandleWebhookUseCase implements UseCase<HandleWebhookInput, void> {
   /**
    * Loads the subscription an event refers to, applies the change and saves it. Events about
    * subscriptions this system does not know are acknowledged: retrying would never make them appear.
+   * So are events older than the last one applied: gateways do not deliver in order, and a late
+   * "payment succeeded" must not revive a subscription canceled after it.
    */
   private async onSubscription(
     find: SubscriptionLookup | undefined,
+    event: GatewayEvent,
     change: (subscription: Subscription) => void,
   ): Promise<void> {
     if (!find) return;
@@ -130,7 +148,17 @@ class HandleWebhookUseCase implements UseCase<HandleWebhookInput, void> {
       return;
     }
 
+    if (!subscription.acceptsEventAt(event.occurredAt)) {
+      this.logger.info('out-of-order gateway event ignored', {
+        eventType: event.type,
+        eventId: event.gatewayEventId,
+        subscriptionId: subscription.id,
+      });
+      return;
+    }
+
     change(subscription);
+    subscription.recordEventAt(event.occurredAt);
     await this.subscriptions.save(subscription);
   }
 

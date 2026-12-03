@@ -12,6 +12,7 @@ const AUTH_DEPENDENCIES = {
   LogoutUseCase: Symbol.for('auth.LogoutUseCase'),
   ConfirmEmailUseCase: Symbol.for('auth.ConfirmEmailUseCase'),
   ForgotPasswordUseCase: Symbol.for('auth.ForgotPasswordUseCase'),
+  ResendVerificationUseCase: Symbol.for('auth.ResendVerificationUseCase'),
   ResetPasswordUseCase: Symbol.for('auth.ResetPasswordUseCase'),
   ChangePasswordUseCase: Symbol.for('auth.ChangePasswordUseCase'),
   AuthenticateUseCase: Symbol.for('auth.AuthenticateUseCase'),

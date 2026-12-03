@@ -7,3 +7,8 @@ export const jwtConfig = {
   refreshExpiryDays: env.JWT_REFRESH_EXPIRY_DAYS,
   issuer: env.JWT_ISSUER,
 };
+
+export const authPolicyConfig = {
+  /** No session is issued until the account email is confirmed. */
+  requireEmailVerification: env.REQUIRE_EMAIL_VERIFICATION,
+};

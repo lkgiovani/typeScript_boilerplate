@@ -25,6 +25,12 @@ const OPEN_STATUSES: readonly SubscriptionStatus[] = [
   SubscriptionStatus.Incomplete,
 ];
 
+/** Statuses a subscription never leaves: the gateway cannot revive a canceled or expired subscription. */
+const TERMINAL_STATUSES: readonly SubscriptionStatus[] = [SubscriptionStatus.Canceled, SubscriptionStatus.Expired];
+
+/** A pending checkout without a session this old was abandoned (the process died mid-request). */
+const STALE_PENDING_CHECKOUT_MS = 10 * 60 * 1000;
+
 function grantsAccess(status: SubscriptionStatus): boolean {
   return ENTITLED_STATUSES.includes(status);
 }
@@ -45,6 +51,8 @@ interface SubscriptionSnapshot {
   cancelAtPeriodEnd: boolean;
   canceledAt: Date | null;
   trialEnd: Date | null;
+  /** Creation time (at the gateway) of the newest event applied; older events are ignored. */
+  lastEventAt: Date | null;
   createdAt: Date;
   updatedAt: Date | null;
 }
@@ -78,6 +86,7 @@ class Subscription {
       cancelAtPeriodEnd: false,
       canceledAt: null,
       trialEnd: null,
+      lastEventAt: null,
       createdAt: new Date(),
       updatedAt: null,
     });
@@ -119,14 +128,66 @@ class Subscription {
     return this.state.gatewayCustomerId || null;
   }
 
+  get gatewayName(): string {
+    return this.state.gatewayName;
+  }
+
+  get checkoutSessionId(): string | null {
+    return this.state.checkoutSessionId || null;
+  }
+
+  /** Canceled or expired: no event changes it any more. */
+  get isTerminal(): boolean {
+    return TERMINAL_STATUSES.includes(this.state.status);
+  }
+
+  /** A pending checkout whose session was never recorded and is too old to be still in creation. */
+  isStalePendingCheckout(now: Date): boolean {
+    return (
+      this.state.status === SubscriptionStatus.Incomplete &&
+      !this.state.checkoutSessionId &&
+      now.getTime() - this.state.createdAt.getTime() > STALE_PENDING_CHECKOUT_MS
+    );
+  }
+
+  /** Records the gateway checkout session opened for this pending subscription. */
+  attachCheckoutSession(sessionId: string): void {
+    this.state.checkoutSessionId = sessionId;
+  }
+
+  /**
+   * Whether an event created at `occurredAt` may still change the subscription. Events older than the
+   * last one applied arrived out of order and are ignored; events without a time are accepted.
+   */
+  acceptsEventAt(occurredAt: Date | undefined): boolean {
+    if (!occurredAt || !this.state.lastEventAt) return true;
+    return occurredAt.getTime() >= this.state.lastEventAt.getTime();
+  }
+
+  /** Remembers the time of the newest event applied. */
+  recordEventAt(occurredAt: Date | undefined): void {
+    if (!occurredAt) return;
+    if (!this.state.lastEventAt || occurredAt.getTime() > this.state.lastEventAt.getTime()) {
+      this.state.lastEventAt = occurredAt;
+    }
+  }
+
   /** The checkout completed. The gateway subscription reference is attached when the gateway reports one. */
   activate(gatewaySubscriptionId?: string): void {
+    if (this.isTerminal) return;
     this.state.status = SubscriptionStatus.Active;
+    if (gatewaySubscriptionId) this.state.gatewaySubscriptionId = gatewaySubscriptionId;
+  }
+
+  /** The checkout completed but the payment is still being collected: only the gateway reference is kept. */
+  linkGatewaySubscription(gatewaySubscriptionId?: string): void {
+    if (this.isTerminal) return;
     if (gatewaySubscriptionId) this.state.gatewaySubscriptionId = gatewaySubscriptionId;
   }
 
   /** A paid invoice: the subscription is active for the reported billing period. */
   confirmPayment(periodStart?: Date, periodEnd?: Date): void {
+    if (this.isTerminal) return;
     this.state.status = SubscriptionStatus.Active;
     if (periodStart) this.state.currentPeriodStart = periodStart;
     if (periodEnd) this.state.currentPeriodEnd = periodEnd;
@@ -134,11 +195,19 @@ class Subscription {
 
   /** A failed payment. */
   markPastDue(): void {
+    if (this.isTerminal) return;
     this.state.status = SubscriptionStatus.PastDue;
+  }
+
+  /** A checkout that will never be paid (abandoned, expired at the gateway, or never created). */
+  expire(): void {
+    if (this.state.status !== SubscriptionStatus.Incomplete) return;
+    this.state.status = SubscriptionStatus.Expired;
   }
 
   /** Mirrors a subscription update reported by the gateway. An undefined status means the gateway reported none. */
   syncFromGateway(status: string | undefined, cancelAtPeriodEnd: boolean): void {
+    if (this.isTerminal) return;
     if (status) {
       if (!isSubscriptionStatus(status)) throw PlansErrors.invalidSubscriptionStatus(status);
       this.state.status = status;
@@ -159,6 +228,7 @@ export {
   isSubscriptionStatus,
   OPEN_STATUSES,
   Subscription,
+  TERMINAL_STATUSES,
   type SubscriptionSnapshot,
   SubscriptionStatus,
 };

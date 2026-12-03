@@ -51,7 +51,7 @@ async function startTestDatabase(entities: EntitySchema[]): Promise<TestDatabase
   // PGlite has a single session: one pooled connection keeps transactions isolated. It also makes a
   // repository that bypasses the open transaction deadlock instead of silently passing.
   const dataSource = createDataSource(
-    { url: `postgres://postgres:postgres@127.0.0.1:${port}/postgres`, maxConnections: 1 },
+    { url: `postgres://postgres:postgres@127.0.0.1:${port}/postgres`, maxConnections: 1, ssl: false },
     entities,
   );
   await dataSource.initialize();

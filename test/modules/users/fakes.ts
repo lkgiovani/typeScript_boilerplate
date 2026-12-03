@@ -32,7 +32,7 @@ class InMemoryUserRepository implements UserRepository {
   }
 
   async getByEmail(email: string): Promise<User> {
-    const user = [...this.rows.values()].find(candidate => candidate.email === email);
+    const user = [...this.rows.values()].find(candidate => candidate.email.toLowerCase() === email.toLowerCase());
     if (!user) throw UsersErrors.userNotFound();
     return User.restore(user.snapshot());
   }

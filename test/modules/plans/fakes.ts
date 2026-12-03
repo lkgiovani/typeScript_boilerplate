@@ -60,7 +60,13 @@ class InMemorySubscriptionRepository implements SubscriptionRepository {
     return stored;
   }
 
+  /** Same rule as the unique index of migrations/V12: one open subscription per user. */
   async add(subscription: Subscription): Promise<Subscription> {
+    const opensAnother = (sub: Subscription) =>
+      sub.userId === subscription.userId &&
+      OPEN_STATUSES.includes(sub.status) &&
+      OPEN_STATUSES.includes(subscription.status);
+    if (this.rows.some(opensAnother)) throw new ConflictException('Subscription already exists');
     return Subscription.restore(this.seed(subscription).snapshot());
   }
 
@@ -80,6 +86,13 @@ class InMemorySubscriptionRepository implements SubscriptionRepository {
     return this.find(
       sub => sub.userId === userId && ENTITLED_STATUSES.includes(sub.status),
       PlansErrors.activeSubscriptionNotFound,
+    );
+  }
+
+  async getOpenByUserId(userId: number): Promise<Subscription> {
+    return this.find(
+      sub => sub.userId === userId && OPEN_STATUSES.includes(sub.status),
+      PlansErrors.subscriptionNotFound,
     );
   }
 

@@ -152,8 +152,8 @@ describe('checkout', () => {
       {
         customerId: 'cus_mock_ana@example.com',
         priceId: 'price_pro',
-        successUrl: 'http://x/s',
-        cancelUrl: 'http://x/c',
+        successUrl: 'https://app.example.com/s',
+        cancelUrl: 'https://app.example.com/c',
       },
     ]);
     const rows = await db.dataSource.query(
@@ -207,7 +207,7 @@ describe('checkout', () => {
     const response = await app.inject({
       method: 'POST',
       url: '/api/subscriptions/checkout',
-      payload: { plan_slug: 'pro', success_url: 's', cancel_url: 'c' },
+      payload: { plan_slug: 'pro', success_url: 'https://app.example.com/s', cancel_url: 'https://app.example.com/c' },
     });
     expect(response.statusCode).toBe(401);
   });
@@ -328,7 +328,7 @@ describe('subscription of the authenticated user', () => {
     expect(ok.statusCode).toBe(200);
     expect(ok.json<unknown>()).toEqual({ refund_id: 're_mock_123', status: 'succeeded' });
     expect(gateway.calls.refundPayment).toEqual([
-      { chargeId: 'ch_1', amountCents: 500, reason: 'requested_by_customer' },
+      { chargeId: 'ch_1', customerId: 'cus_mock_sub@example.com', amountCents: 500, reason: 'requested_by_customer' },
     ]);
 
     expect((await refund(asUser(userId), { charge_id: 'ch_1' })).statusCode).toBe(403);
@@ -345,7 +345,7 @@ describe('subscription of the authenticated user', () => {
       method: 'POST',
       url: '/api/subscriptions/me/portal',
       headers: asUser(userId),
-      payload: { return_url: 'x' },
+      payload: { return_url: 'https://app.example.com/account' },
     });
 
     expect(response.statusCode).toBe(500);

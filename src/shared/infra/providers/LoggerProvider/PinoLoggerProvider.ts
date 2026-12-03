@@ -1,7 +1,7 @@
 import { trace } from '@opentelemetry/api';
 import type { LoggerProvider } from '@shared/domain/providers/LoggerProvider/LoggerProvider';
 import { requestContextStorage } from '@shared/infra/context/requestContext';
-import pino, { type Logger } from 'pino';
+import pino, { type Logger, type LoggerOptions } from 'pino';
 
 interface PinoLoggerConfig {
   level: string;
@@ -24,6 +24,74 @@ function correlationMixin(): Record<string, string> {
   }
 
   return fields;
+}
+
+const REDACTED = '[REDACTED]';
+
+/** Field names that carry credentials. Matched at the top level and one level down (`meta.password`). */
+const SECRET_FIELDS = [
+  'password',
+  'currentPassword',
+  'newPassword',
+  'passwordHash',
+  'token',
+  'tokenHash',
+  'accessToken',
+  'refreshToken',
+  'secret',
+  'authorization',
+  'cookie',
+  'set-cookie',
+];
+
+const REDACT_PATHS = [
+  ...SECRET_FIELDS.flatMap(field => [`["${field}"]`, `*["${field}"]`]),
+  'headers.authorization',
+  'headers.cookie',
+  '*.headers.authorization',
+  '*.headers.cookie',
+];
+
+/** The only parts of a database driver error that are safe to log: none of them carries row data. */
+const DRIVER_ERROR_FIELDS = ['code', 'constraint', 'table', 'column', 'schema', 'severity', 'routine'];
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === 'object';
+}
+
+/**
+ * Removes the query parameters from a serialized database error (TypeORM's QueryFailedError keeps them
+ * in `parameters`, the driver in `driverError`): they hold what was being written, including password
+ * hashes and single-use tokens. The SQL text stays: it only has placeholders.
+ */
+function scrubDatabaseError(serialized: Record<string, unknown>): Record<string, unknown> {
+  delete serialized.parameters;
+
+  if (isRecord(serialized.driverError)) {
+    const driverError = serialized.driverError;
+    serialized.driverError = Object.fromEntries(
+      DRIVER_ERROR_FIELDS.filter(field => field in driverError).map(field => [field, driverError[field]]),
+    );
+  }
+
+  if (isRecord(serialized.cause)) scrubDatabaseError(serialized.cause);
+  return serialized;
+}
+
+function serializeError(error: unknown): unknown {
+  if (!(error instanceof Error)) return error;
+
+  return scrubDatabaseError(pino.stdSerializers.err(error) as unknown as Record<string, unknown>);
+}
+
+/** Options shared by every logger of the app: correlation ids in, credentials and query parameters out. */
+function loggerOptions(level: string): LoggerOptions {
+  return {
+    level,
+    mixin: correlationMixin,
+    redact: { paths: REDACT_PATHS, censor: REDACTED },
+    serializers: { err: serializeError, error: serializeError },
+  };
 }
 
 class PinoLoggerProvider implements LoggerProvider {
@@ -57,7 +125,7 @@ class PinoLoggerProvider implements LoggerProvider {
       { stream: otelTransport, level: config.level },
     ]);
 
-    return new PinoLoggerProvider(pino({ level: config.level, mixin: correlationMixin }, multistream));
+    return new PinoLoggerProvider(pino(loggerOptions(config.level), multistream));
   }
 
   info(message: string, meta?: Record<string, unknown>): void {
@@ -92,4 +160,4 @@ class PinoLoggerProvider implements LoggerProvider {
   }
 }
 
-export { type PinoLoggerConfig, PinoLoggerProvider };
+export { loggerOptions, type PinoLoggerConfig, PinoLoggerProvider };

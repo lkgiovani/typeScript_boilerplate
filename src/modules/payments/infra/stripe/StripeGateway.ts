@@ -1,3 +1,4 @@
+import { PlansErrors } from '@modules/plans/domain/errors';
 import type {
   CheckoutResult,
   CreateCheckoutInput,
@@ -36,8 +37,8 @@ class StripeGateway implements PaymentGateway, WebhookParser {
   constructor(private readonly config: StripeGatewayConfig) {}
 
   /**
-   * Built on first use: the SDK refuses an empty key, and the app must still start without Stripe
-   * credentials (a billing call then fails, as in the Go boilerplate).
+   * Built on first use, so the adapter can be constructed in tests without a key. The environment
+   * validation (config/env.ts) refuses to start with PAYMENT_GATEWAY=stripe and an empty key.
    */
   private get stripe(): Stripe {
     this.stripeClient ??= new Stripe(this.config.secretKey);
@@ -60,6 +61,23 @@ class StripeGateway implements PaymentGateway, WebhookParser {
       cancel_url: input.cancelUrl,
     });
     return { sessionId: session.id, sessionUrl: session.url ?? '' };
+  }
+
+  @trace()
+  async expireCheckoutSession(sessionId: string): Promise<boolean> {
+    const session = await this.stripe.checkout.sessions.retrieve(sessionId);
+    if (session.status === 'complete') return false;
+    if (session.status === 'open') {
+      try {
+        await this.stripe.checkout.sessions.expire(sessionId);
+      } catch (error) {
+        // It may have been completed between the two calls: ask again before giving up.
+        const again = await this.stripe.checkout.sessions.retrieve(sessionId);
+        if (again.status === 'complete') return false;
+        if (again.status !== 'expired') throw error;
+      }
+    }
+    return true;
   }
 
   @trace()
@@ -89,8 +107,13 @@ class StripeGateway implements PaymentGateway, WebhookParser {
     });
   }
 
+  /** Refunds only a charge billed to the expected customer. */
   @trace()
   async refundPayment(input: RefundInput): Promise<RefundResult> {
+    const charge = await this.stripe.charges.retrieve(input.chargeId);
+    const owner = typeof charge.customer === 'string' ? charge.customer : charge.customer?.id;
+    if (owner !== input.customerId) throw PlansErrors.chargeNotOfSubscription();
+
     const refund = await this.stripe.refunds.create({
       charge: input.chargeId,
       amount: input.amountCents,
@@ -111,6 +134,8 @@ class StripeGateway implements PaymentGateway, WebhookParser {
   /** Verifies the Stripe-Signature over the raw body. Under Bun the SDK only verifies asynchronously (Web Crypto). */
   @trace()
   async parseEvent(payload: Uint8Array, signature: string): Promise<GatewayEvent> {
+    // An HMAC with an empty key can be computed by anyone: never treat it as proof.
+    if (!this.config.webhookSecret) throw PlansErrors.invalidWebhookSignature();
     const event = await Stripe.webhooks.constructEventAsync(Buffer.from(payload), signature, this.config.webhookSecret);
     return mapEvent(event);
   }

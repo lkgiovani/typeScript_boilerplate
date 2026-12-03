@@ -4,9 +4,13 @@ import type { User } from '../models/User';
 interface UserRepository {
   /** Returns the user as persisted (id filled). CONFLICT when the email is taken. */
   add(user: User): Promise<User>;
-  /** Returns the user as persisted (updatedAt filled). */
+  /**
+   * Writes only the fields that changed since the user was loaded (`User.changes`), so concurrent
+   * changes to different fields are both kept. Returns the user as persisted (updatedAt filled).
+   */
   save(user: User): Promise<User>;
   getById(id: number): Promise<User>;
+  /** `email` in its canonical form (lower case). The match ignores the letter case of the stored address. */
   getByEmail(email: string): Promise<User>;
 }
 

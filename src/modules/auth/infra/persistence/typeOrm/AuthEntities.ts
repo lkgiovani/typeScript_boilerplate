@@ -19,24 +19,24 @@ interface RefreshTokenRow {
   ipAddress: string | null;
 }
 
-/** Row of `email_verification_tokens` (migrations/V4). */
+/** Row of `email_verification_tokens` (migrations/V4, token hashed by V11). */
 interface EmailVerificationTokenRow {
   id: number;
   userId: number;
   email: string;
-  token: string;
+  tokenHash: string;
   expiresAt: Date;
   verifiedAt: Date | null;
   used: boolean;
   createdAt: Date;
 }
 
-/** Row of `password_reset_tokens` (migrations/V5). */
+/** Row of `password_reset_tokens` (migrations/V5, token hashed by V11). */
 interface PasswordResetTokenRow {
   id: number;
   userId: number;
   email: string;
-  token: string;
+  tokenHash: string;
   expiresAt: Date;
   used: boolean;
   usedAt: Date | null;
@@ -72,7 +72,7 @@ const EmailVerificationTokenEntity = new EntitySchema<EmailVerificationTokenRow>
     id: { type: 'bigint', primary: true, generated: 'increment' },
     userId: { name: 'user_id', type: 'bigint' },
     email: { type: 'varchar' },
-    token: { type: 'varchar' },
+    tokenHash: { name: 'token_hash', type: 'varchar' },
     expiresAt: { name: 'expires_at', type: 'timestamptz' },
     verifiedAt: { name: 'verified_at', type: 'timestamptz', nullable: true },
     used: { type: 'boolean' },
@@ -87,7 +87,7 @@ const PasswordResetTokenEntity = new EntitySchema<PasswordResetTokenRow>({
     id: { type: 'bigint', primary: true, generated: 'increment' },
     userId: { name: 'user_id', type: 'bigint' },
     email: { type: 'varchar' },
-    token: { type: 'varchar' },
+    tokenHash: { name: 'token_hash', type: 'varchar' },
     expiresAt: { name: 'expires_at', type: 'timestamptz' },
     used: { type: 'boolean' },
     usedAt: { name: 'used_at', type: 'timestamptz', nullable: true },

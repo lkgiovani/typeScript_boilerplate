@@ -32,7 +32,7 @@ describe('SaaS flow', () => {
     });
     const bearer = (token: string) => ({ authorization: `Bearer ${token}` });
 
-    // 1. Sign up: account + first session + confirmation email.
+    // 1. Sign up: account + confirmation email. No session until the email is confirmed.
     const registered = await app.inject({
       method: 'POST',
       url: '/auth/register',
@@ -41,11 +41,18 @@ describe('SaaS flow', () => {
     });
     expect(registered.statusCode).toBe(201);
     expect(registered.json<{ user: { email_verified: boolean } }>().user.email_verified).toBe(false);
+    expect(registered.json<object>()).not.toHaveProperty('token_pair');
 
-    // 2. Confirm the email with the link that was sent.
+    // 2. Confirm the email: the link opens a form, the form posts the token.
     const confirmUrl = new URL(email.sent.at(-1)?.data.confirmUrl ?? '');
     expect(confirmUrl.pathname).toBe('/auth/confirm-email');
-    const confirmed = await app.inject({ method: 'GET', url: `${confirmUrl.pathname}${confirmUrl.search}` });
+    const page = await app.inject({ method: 'GET', url: `${confirmUrl.pathname}${confirmUrl.search}` });
+    expect(page.statusCode).toBe(200);
+    const confirmed = await app.inject({
+      method: 'POST',
+      url: '/auth/confirm-email',
+      payload: { token: confirmUrl.searchParams.get('token') },
+    });
     expect(confirmed.statusCode).toBe(200);
 
     // 3. Sign in.
@@ -66,7 +73,7 @@ describe('SaaS flow', () => {
       url: '/auth/register',
       payload: { name: 'Root', email: 'root@example.com', password: 'secret123' },
     });
-    await db.dataSource.query("UPDATE users SET admin = true WHERE email = 'root@example.com'");
+    await db.dataSource.query("UPDATE users SET admin = true, email_verified = true WHERE email = 'root@example.com'");
     const adminLogin = await app.inject({
       method: 'POST',
       url: '/auth/login',
@@ -103,7 +110,11 @@ describe('SaaS flow', () => {
       method: 'POST',
       url: '/api/subscriptions/checkout',
       headers: bearer(ada),
-      payload: { plan_slug: 'pro', success_url: 'https://app/ok', cancel_url: 'https://app/cancel' },
+      payload: {
+        plan_slug: 'pro',
+        success_url: 'https://app.example.com/ok',
+        cancel_url: 'https://app.example.com/cancel',
+      },
     });
     expect(checkout.statusCode).toBe(200);
     expect(checkout.json<unknown>()).toMatchObject({ session_id: 'cs_ada' });
@@ -116,6 +127,7 @@ describe('SaaS flow', () => {
     gateway.nextEvent = {
       type: GatewayEventType.CheckoutCompleted,
       gatewayEventId: 'evt_1',
+      paymentSettled: true,
       gatewayCheckoutSessionRef: 'cs_ada',
       gatewayCustomerRef: 'cus_mock_ada@example.com',
       gatewaySubscriptionRef: 'sub_ada',

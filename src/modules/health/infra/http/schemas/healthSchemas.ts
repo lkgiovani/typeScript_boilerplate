@@ -6,7 +6,6 @@ const healthStatusSchema = z.enum(HealthStatus);
 const healthResponseSchema = z.object({
   status: healthStatusSchema,
   timestamp: z.iso.datetime(),
-  uptime: z.number(),
 });
 
 const readinessResponseSchema = z.object({

@@ -1,4 +1,5 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from 'bun:test';
+import { TypeORMUserRepository } from '@modules/users/infra/persistence/typeOrm/TypeORMUserRepository';
 import { makeTestApp, startDatabase } from '../../support/app';
 import type { TestDatabase } from '../../support/database';
 
@@ -141,5 +142,38 @@ describe('/api/users/me', () => {
       payload: {},
     });
     expect(empty.statusCode).toBe(400);
+  });
+
+  test('PUT refuses an image URL that is not https', async () => {
+    await createUser('Ada', 'ada@example.com');
+
+    for (const img_url of ['javascript:alert(1)', 'http://img.example.com/a.png']) {
+      const response = await app().inject({
+        method: 'PUT',
+        url: '/api/users/me',
+        headers: { 'x-test-user': '1' },
+        payload: { img_url },
+      });
+      expect(response.statusCode).toBeGreaterThanOrEqual(400);
+      expect(response.statusCode).toBeLessThan(500);
+    }
+  });
+
+  test('two stale copies saved one after the other keep both changes (no lost update)', async () => {
+    await createUser('Ada', 'ada@example.com');
+    const users = new TypeORMUserRepository(db.dataSource);
+    const profileEdit = await users.getById(1);
+    const passwordReset = await users.getById(1);
+
+    passwordReset.setPasswordHash('new-hash');
+    await users.save(passwordReset);
+    profileEdit.updateProfile({ name: 'Ada Lovelace' });
+    await users.save(profileEdit);
+
+    expect(
+      await db.dataSource.query<Array<{ name: string; password: string }>>(
+        'SELECT name, password FROM users WHERE id = 1',
+      ),
+    ).toEqual([{ name: 'Ada Lovelace', password: 'new-hash' }]);
   });
 });

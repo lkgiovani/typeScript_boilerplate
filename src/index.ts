@@ -2,6 +2,7 @@
 import './instrumentation';
 
 import { env } from '@config/env';
+import type { BackgroundTasks } from '@shared/domain/providers/BackgroundTasks/BackgroundTasks';
 import type { LoggerProvider } from '@shared/domain/providers/LoggerProvider/LoggerProvider';
 import { SHARED_DEPENDENCIES } from '@shared/token';
 import type { DataSource } from 'typeorm';
@@ -12,11 +13,14 @@ import { buildApp } from '@/server';
 async function bootstrap() {
   const logger = container.resolve<LoggerProvider>(SHARED_DEPENDENCIES.Logger);
   const dataSource = container.resolve<DataSource>(SHARED_DEPENDENCIES.DataSource);
+  const background = container.resolve<BackgroundTasks>(SHARED_DEPENDENCIES.BackgroundTasks);
   const app = buildApp(container);
 
   const shutdown = async (signal: string) => {
     logger.info(`Received ${signal}, shutting down`);
     await app.close();
+    // Emails being sent when the signal arrived still need the database.
+    await background.idle();
     if (dataSource.isInitialized) await dataSource.destroy();
     await shutdownInstrumentation();
     await logger.flush();

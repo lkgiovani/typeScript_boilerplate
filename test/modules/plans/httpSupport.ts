@@ -60,7 +60,11 @@ function plansApp(dataSource: DataSource) {
           method: 'POST',
           url: '/api/subscriptions/checkout',
           headers: asUser(userId),
-          payload: { plan_slug: planSlug, success_url: 'http://x/s', cancel_url: 'http://x/c' },
+          payload: {
+            plan_slug: planSlug,
+            success_url: 'https://app.example.com/s',
+            cancel_url: 'https://app.example.com/c',
+          },
         }),
       ),
 
@@ -82,13 +86,18 @@ function plansApp(dataSource: DataSource) {
         method: 'POST',
         url: '/api/subscriptions/checkout',
         headers: asUser(userId),
-        payload: { plan_slug: planSlug, success_url: 'http://x/s', cancel_url: 'http://x/c' },
+        payload: {
+          plan_slug: planSlug,
+          success_url: 'https://app.example.com/s',
+          cancel_url: 'https://app.example.com/c',
+        },
       });
       if (checkout.statusCode !== 200) throw new Error(`checkout: ${checkout.body}`);
 
       gateway.nextEvent = {
         type: GatewayEventType.CheckoutCompleted,
         gatewayEventId: `evt_checkout_${userId}_${planSlug}`,
+        paymentSettled: true,
         gatewayCheckoutSessionRef: `cs_${userId}_${planSlug}`,
         gatewaySubscriptionRef: gatewaySubscriptionId,
         cancelAtPeriodEnd: false,

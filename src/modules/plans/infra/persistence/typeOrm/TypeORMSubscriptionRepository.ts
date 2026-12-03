@@ -57,6 +57,11 @@ class TypeORMSubscriptionRepository extends TypeORMRepository<SubscriptionRow> i
     return this.first({ userId, status: In([...ENTITLED_STATUSES]) }, PlansErrors.activeSubscriptionNotFound);
   }
 
+  @trace('plans.SubscriptionRepository.getOpenByUserId')
+  getOpenByUserId(userId: number): Promise<Subscription> {
+    return this.first({ userId, status: In([...OPEN_STATUSES]) }, PlansErrors.subscriptionNotFound);
+  }
+
   @trace('plans.SubscriptionRepository.getByGatewaySubscriptionId')
   getByGatewaySubscriptionId(gatewayName: string, gatewaySubscriptionId: string): Promise<Subscription> {
     return this.first({ gatewayName, gatewaySubscriptionId }, PlansErrors.subscriptionNotFound);

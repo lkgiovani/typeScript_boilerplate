@@ -5,6 +5,8 @@ import { type GatewayEvent, GatewayEventType } from '@modules/plans/domain/provi
 interface StripeEventLike {
   id: string;
   type: string;
+  /** Unix seconds. */
+  created?: number;
   data?: { object?: unknown };
 }
 
@@ -58,20 +60,37 @@ function mapSubscriptionStatus(stripeStatus: string): SubscriptionStatus | undef
   }
 }
 
+/** `payment_status` values of a checkout session whose payment needs nothing more. */
+const SETTLED_PAYMENT_STATUSES = new Set(['paid', 'no_payment_required']);
+
 /** Translates a Stripe event into the canonical GatewayEvent. The object is read defensively. */
 function mapEvent(event: StripeEventLike): GatewayEvent {
   const object = asObject(event.data?.object);
-  const base = { gatewayEventId: event.id, cancelAtPeriodEnd: false, rawPayload: event };
+  const base = {
+    gatewayEventId: event.id,
+    occurredAt: typeof event.created === 'number' ? new Date(event.created * 1000) : undefined,
+    cancelAtPeriodEnd: false,
+    rawPayload: event,
+  };
 
   switch (event.type) {
+    // "completed" also fires for delayed payment methods (e.g. boleto) with payment_status "unpaid";
+    // "async_payment_succeeded" follows when the money arrives.
     case 'checkout.session.completed':
+    case 'checkout.session.async_payment_succeeded': {
+      const paymentStatus = text(object, 'payment_status');
       return {
         ...base,
         type: GatewayEventType.CheckoutCompleted,
+        paymentSettled: paymentStatus !== undefined && SETTLED_PAYMENT_STATUSES.has(paymentStatus),
         gatewayCheckoutSessionRef: text(object, 'id'),
         gatewayCustomerRef: text(object, 'customer'),
         gatewaySubscriptionRef: text(object, 'subscription'),
       };
+    }
+
+    case 'checkout.session.expired':
+      return { ...base, type: GatewayEventType.CheckoutExpired, gatewayCheckoutSessionRef: text(object, 'id') };
 
     case 'invoice.paid': {
       const amount = object.amount_paid;

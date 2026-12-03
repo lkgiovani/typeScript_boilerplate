@@ -1,6 +1,6 @@
 import { EntitySchema } from 'typeorm';
 
-// Rows of the plans module tables (migrations V6, V8, V9, V10).
+// Rows of the plans module tables (migrations V6, V8, V9, V10, V12).
 
 interface PlanRow {
   id: number;
@@ -54,6 +54,7 @@ interface SubscriptionRow {
   cancelAtPeriodEnd: boolean;
   canceledAt: Date | null;
   trialEnd: Date | null;
+  lastEventAt: Date | null;
   createdAt: Date;
   updatedAt: Date | null;
 }
@@ -75,6 +76,7 @@ const SubscriptionEntity = new EntitySchema<SubscriptionRow>({
     cancelAtPeriodEnd: { name: 'cancel_at_period_end', type: 'boolean' },
     canceledAt: { name: 'canceled_at', type: 'timestamp', nullable: true },
     trialEnd: { name: 'trial_end', type: 'timestamp', nullable: true },
+    lastEventAt: { name: 'last_gateway_event_at', type: 'timestamptz', nullable: true },
     createdAt: { name: 'created_at', type: 'timestamp' },
     updatedAt: { name: 'updated_at', type: 'timestamp', nullable: true },
   },

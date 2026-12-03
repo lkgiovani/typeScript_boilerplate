@@ -1,0 +1,22 @@
+# Only package.json, bun.lock, tsconfig.json and src/ go into the image (see Dockerfile).
+# Everything else stays out of the build context, secrets first.
+.env
+.env.*
+!.env.example
+.git
+.github
+.claude
+.vscode
+.idea
+node_modules
+coverage
+dist
+out
+logs
+test
+migrations
+monitoring
+docker-compose.yaml
+Makefile
+*.md
+*.log

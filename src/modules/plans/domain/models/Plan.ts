@@ -147,8 +147,13 @@ class Plan {
     this.state.active = false;
   }
 
-  /** The gateway price a checkout must use. */
+  get active(): boolean {
+    return this.state.active;
+  }
+
+  /** The gateway price a checkout must use. A plan taken off the catalog is not sold (NOT_FOUND). */
   checkoutPriceId(): string {
+    if (!this.state.active) throw PlansErrors.planNotFound();
     if (!this.state.gatewayPriceId) throw PlansErrors.missingGatewayPrice();
     return this.state.gatewayPriceId;
   }

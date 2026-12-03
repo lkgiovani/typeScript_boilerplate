@@ -46,35 +46,54 @@ class InMemoryRefreshTokenRepository implements RefreshTokenRepository {
 }
 
 class InMemoryVerificationTokenRepository implements VerificationTokenRepository {
+  /** Keyed by token hash, as stored. */
   readonly emailTokens = new Map<string, EmailVerificationToken>();
   readonly resetTokens = new Map<string, PasswordResetToken>();
 
   async addEmailToken(token: EmailVerificationToken): Promise<void> {
-    this.emailTokens.set(token.snapshot().token, token);
+    this.emailTokens.set(token.snapshot().tokenHash, token);
   }
 
-  async lockEmailToken(token: string): Promise<EmailVerificationToken> {
-    const found = this.emailTokens.get(token);
+  async lockEmailToken(tokenHash: string): Promise<EmailVerificationToken> {
+    const found = this.emailTokens.get(tokenHash);
     if (!found) throw AuthErrors.emailVerificationTokenNotFound();
     return EmailVerificationToken.restore(found.snapshot());
   }
 
   async saveEmailToken(token: EmailVerificationToken): Promise<void> {
-    this.emailTokens.set(token.snapshot().token, token);
+    this.emailTokens.set(token.snapshot().tokenHash, token);
+  }
+
+  async invalidateEmailTokens(userId: number, at: Date): Promise<void> {
+    for (const [hash, token] of this.emailTokens) {
+      const snapshot = token.snapshot();
+      if (snapshot.userId === userId && !snapshot.used) {
+        this.emailTokens.set(hash, EmailVerificationToken.restore({ ...snapshot, used: true, verifiedAt: at }));
+      }
+    }
   }
 
   async addPasswordResetToken(token: PasswordResetToken): Promise<void> {
-    this.resetTokens.set(token.snapshot().token, token);
+    this.resetTokens.set(token.snapshot().tokenHash, token);
   }
 
-  async lockPasswordResetToken(token: string): Promise<PasswordResetToken> {
-    const found = this.resetTokens.get(token);
+  async lockPasswordResetToken(tokenHash: string): Promise<PasswordResetToken> {
+    const found = this.resetTokens.get(tokenHash);
     if (!found) throw AuthErrors.passwordResetTokenNotFound();
     return PasswordResetToken.restore(found.snapshot());
   }
 
   async savePasswordResetToken(token: PasswordResetToken): Promise<void> {
-    this.resetTokens.set(token.snapshot().token, token);
+    this.resetTokens.set(token.snapshot().tokenHash, token);
+  }
+
+  async invalidatePasswordResetTokens(userId: number, at: Date): Promise<void> {
+    for (const [hash, token] of this.resetTokens) {
+      const snapshot = token.snapshot();
+      if (snapshot.userId === userId && !snapshot.used) {
+        this.resetTokens.set(hash, PasswordResetToken.restore({ ...snapshot, used: true, usedAt: at }));
+      }
+    }
   }
 }
 

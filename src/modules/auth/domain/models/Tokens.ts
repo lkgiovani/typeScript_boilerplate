@@ -29,7 +29,7 @@ interface IssuedTokens {
   refreshExpiresAt: Date;
 }
 
-/** The digest under which a raw token is stored. Raw refresh tokens are never persisted. */
+/** The digest under which a raw token is stored. Raw tokens (refresh, confirmation, reset) are never persisted. */
 function hashToken(raw: string): string {
   return createHash('sha256').update(raw).digest('hex');
 }

@@ -15,12 +15,12 @@ logs
 _.log
 report.[0-9]_.[0-9]_.[0-9]_.[0-9]_.json
 
-# dotenv environment variable files
+# dotenv environment variable files: every variant holds secrets, except the documented example.
 .env
-.env.development.local
-.env.test.local
-.env.production.local
-.env.local
+.env.*
+!.env.example
+# Kept on disk for now; it must never be committed again (see the README, "Secrets").
+.env.exemplo
 
 # caches
 .eslintcache

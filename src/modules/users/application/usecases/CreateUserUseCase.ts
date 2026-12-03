@@ -11,7 +11,7 @@ class CreateUserUseCase implements UseCase<CreateUserInput, UserOutput> {
 
   async execute(input: CreateUserInput): Promise<UserOutput> {
     const user = User.create(input.name, input.email);
-    await ensureEmailAvailable(this.users, input.email);
+    await ensureEmailAvailable(this.users, user.email);
     return toUserOutput(await this.users.add(user));
   }
 }

@@ -28,10 +28,12 @@ const AuthErrors = {
   invalidOrExpiredAuthToken: () => new UnauthenticatedException('invalid or expired token'),
   tokenRevoked: () => new UnauthenticatedException('token has been revoked'),
   missingTokenIdentity: () => new UnauthenticatedException('missing token identity'),
+  accountDisabled: () => new UnauthenticatedException('account disabled'),
 
-  // Forbidden (403): the account is under a security block.
-  accountBlocked: (reason: string) =>
-    new PermissionDeniedException(reason ? `account blocked: ${reason}` : 'account blocked'),
+  // Forbidden (403). The reason and the thresholds of a security block stay on the server: telling
+  // them to the caller would teach an attacker how far it can go before being blocked.
+  accountBlocked: () => new PermissionDeniedException('account blocked'),
+  emailNotVerified: () => new PermissionDeniedException('email not verified'),
 
   // Single-use tokens
   invalidOrExpiredVerificationToken: () => new NotFoundException('Invalid or expired token'),
@@ -45,7 +47,6 @@ const AuthErrors = {
   failedToCheckBlacklist: () => new InternalException('failed to check token blacklist'),
   failedToGenerateVerificationToken: () => new InternalException('failed to generate token'),
   failedToGenerateResetToken: () => new InternalException('failed to generate token'),
-  failedToSendResetEmail: () => new InternalException('failed to send reset email'),
 
   // Storage lookups (used by repositories)
   refreshTokenStorageNotFound: () => new NotFoundException('Refresh token not found'),

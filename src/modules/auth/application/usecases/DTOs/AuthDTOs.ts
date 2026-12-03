@@ -15,10 +15,13 @@ interface TokensOutput {
   expiresIn: number;
 }
 
-/** The result of a successful sign-in or registration. */
+/**
+ * The result of a successful sign-in or registration. `tokens` is null when the account was created
+ * but may not sign in yet (its email is not confirmed).
+ */
 interface SessionOutput {
   account: Account;
-  tokens: TokensOutput;
+  tokens: TokensOutput | null;
 }
 
 interface RegisterInput {
@@ -54,6 +57,10 @@ interface ForgotPasswordInput {
   email: string;
 }
 
+interface ResendVerificationInput {
+  email: string;
+}
+
 interface ResetPasswordInput {
   token: string;
   newPassword: string;
@@ -80,6 +87,7 @@ export type {
   LogoutInput,
   RefreshTokenInput,
   RegisterInput,
+  ResendVerificationInput,
   ResetPasswordInput,
   SessionOutput,
   TokensOutput,

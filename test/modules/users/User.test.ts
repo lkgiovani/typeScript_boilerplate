@@ -55,3 +55,49 @@ describe('User', () => {
     expect(() => validatePassword('12345678')).not.toThrow();
   });
 });
+
+describe('User input rules', () => {
+  test('the email is stored trimmed and in lower case, and must be one mailbox', () => {
+    expect(User.create('Ada', '  Ada@Example.COM ').email).toBe('ada@example.com');
+    for (const email of [
+      'a@example.com,b@example.com',
+      'a@example.com\r\nBcc: b@example.com',
+      'not-an-email',
+      `${'a'.repeat(250)}@example.com`,
+    ]) {
+      expect(() => User.create('Ada', email)).toThrow(expect.objectContaining({ code: ExceptionCode.InvalidArgument }));
+    }
+  });
+
+  test('the profile image must be an https URL without credentials; empty clears it', () => {
+    const user = User.create('Ada', 'ada@example.com');
+
+    for (const imgUrl of [
+      'javascript:alert(1)',
+      'http://img.example.com/a.png',
+      'https://user:pw@img.example.com/a.png',
+      `https://img.example.com/${'a'.repeat(500)}`,
+    ]) {
+      expect(() => user.updateProfile({ imgUrl })).toThrow(
+        expect.objectContaining({ code: ExceptionCode.InvalidArgument }),
+      );
+    }
+
+    user.updateProfile({ imgUrl: 'https://img.example.com/a.png' });
+    user.updateProfile({ imgUrl: '' });
+    expect(user.snapshot().imgUrl).toBeNull();
+  });
+
+  test('changes() lists only what changed since load, so concurrent saves do not overwrite each other', () => {
+    const stored = User.createLocal('Ada', 'ada@example.com', 'old-hash').snapshot();
+    const profileEdit = User.restore({ ...stored, id: 1 });
+    const passwordReset = User.restore({ ...stored, id: 1 });
+
+    profileEdit.updateProfile({ name: 'Ada Lovelace' });
+    passwordReset.setPasswordHash('new-hash');
+
+    expect(profileEdit.changes()).toEqual({ name: 'Ada Lovelace' });
+    expect(passwordReset.changes()).toEqual({ passwordHash: 'new-hash' });
+    expect(User.restore({ ...stored, id: 1 }).changes()).toEqual({});
+  });
+});

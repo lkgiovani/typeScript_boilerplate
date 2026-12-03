@@ -1,3 +1,4 @@
+import { ConflictException } from '@shared/domain/exceptions/ConflictException';
 import { InternalException } from '@shared/domain/exceptions/InternalException';
 import { InvalidArgumentException } from '@shared/domain/exceptions/InvalidArgumentException';
 import { NotFoundException } from '@shared/domain/exceptions/NotFoundException';
@@ -15,6 +16,8 @@ const PlansErrors = {
   invalidPlanCurrency: () => new InvalidArgumentException('currency cannot be empty'),
   invalidRequestBody: () => new InvalidArgumentException('invalid request body'),
   alreadySubscribed: () => new InvalidArgumentException('user already has an active subscription'),
+  returnUrlNotAllowed: () => new InvalidArgumentException('return URL is not on an allowed origin'),
+  chargeNotOfSubscription: () => new InvalidArgumentException('charge does not belong to this subscription'),
   missingGatewayPrice: () => new InvalidArgumentException('plan has no gateway price configured'),
   emptyWebhookPayload: () => new InvalidArgumentException('empty webhook payload'),
   missingWebhookSignature: () => new InvalidArgumentException('missing webhook signature header'),
@@ -22,6 +25,9 @@ const PlansErrors = {
   invalidGatewayEvent: () => new InvalidArgumentException('invalid gateway event payload'),
   /** A gateway status that leaked past the adapter: rejected, never stored. */
   invalidSubscriptionStatus: (status: string) => new ValidationException(`unknown subscription status "${status}"`),
+
+  // Conflict
+  checkoutInProgress: () => new ConflictException('a checkout is already in progress for this user'),
 
   // Auth
   authRequired: () => new UnauthenticatedException('authentication required'),
@@ -45,6 +51,7 @@ const PlansErrors = {
   failedToUpdatePaymentMethod: () => new InternalException('failed to update payment method'),
   failedToCreatePortalSession: () => new InternalException('failed to create billing portal session'),
   failedToRefundPayment: () => new InternalException('failed to refund payment'),
+  failedToCancelSubscription: () => new InternalException('failed to cancel subscription at the payment gateway'),
   failedToFetchSubscriptionStatus: () => new InternalException('failed to fetch subscription status from gateway'),
 } as const;
 

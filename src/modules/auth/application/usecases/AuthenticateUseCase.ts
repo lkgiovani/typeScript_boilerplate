@@ -4,7 +4,9 @@ import { AuthErrors } from '@modules/auth/domain/errors';
 import type { TokenClaims } from '@modules/auth/domain/models/Tokens';
 import type { TokenBlacklist, TokenProvider } from '@modules/auth/domain/providers/TokenProvider';
 import type { BlockChecker } from '@modules/security/contract/SecurityContract';
+import type { Account, Accounts } from '@modules/users/contract/Accounts';
 import type { UseCase } from '@shared/application/UseCase';
+import { isNotFound } from '@shared/domain/exceptions/guards';
 
 /** Turns an access token into the identity of the caller. The HTTP hook runs it on every protected request. */
 class AuthenticateUseCase implements UseCase<AuthenticateInput, TokenClaims> {
@@ -12,6 +14,7 @@ class AuthenticateUseCase implements UseCase<AuthenticateInput, TokenClaims> {
     private readonly tokens: TokenProvider,
     private readonly blacklist: TokenBlacklist,
     private readonly blocks: BlockChecker,
+    private readonly accounts: Accounts,
   ) {}
 
   async execute(input: AuthenticateInput): Promise<TokenClaims> {
@@ -32,8 +35,22 @@ class AuthenticateUseCase implements UseCase<AuthenticateInput, TokenClaims> {
     }
     if (revoked) throw AuthErrors.tokenRevoked();
 
+    const account = await this.account(claims.userId);
+    if (!account.active) throw AuthErrors.accountDisabled();
     await ensureNotBlocked(this.blocks, claims.userId);
-    return claims;
+
+    // The token only says who is calling. What the caller may do comes from the account as it is now:
+    // a demoted administrator or a disabled account loses access at once, not when the token expires.
+    return { ...claims, email: account.email, admin: account.admin, emailVerified: account.emailVerified };
+  }
+
+  private async account(userId: number): Promise<Account> {
+    try {
+      return await this.accounts.get(userId);
+    } catch (error) {
+      if (isNotFound(error)) throw AuthErrors.userNotFoundForAuth();
+      throw error;
+    }
   }
 }
 

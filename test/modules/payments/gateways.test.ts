@@ -73,6 +73,16 @@ describe('StripeGateway', () => {
     await expect(gateway.parseEvent(new TextEncoder().encode(payload), 't=1,v1=forged')).rejects.toThrow();
     await expect(gateway.parseEvent(new TextEncoder().encode(`${payload} `), signature)).rejects.toThrow();
   });
+
+  test('parseEvent refuses everything when no webhook secret is configured', async () => {
+    const gateway = new StripeGateway({ ...stripeConfig, webhookSecret: '' });
+    const payload = JSON.stringify({ id: 'evt_1', type: 'invoice.paid', data: { object: {} } });
+    const signature = await Stripe.webhooks.generateTestHeaderStringAsync({ payload, secret: 'whsec_any' });
+
+    await expect(gateway.parseEvent(new TextEncoder().encode(payload), signature)).rejects.toThrow(
+      'invalid webhook signature',
+    );
+  });
 });
 
 describe('MockPaymentGateway', () => {
@@ -94,6 +104,6 @@ describe('MockPaymentGateway', () => {
     await expect(gateway.parseEvent(new Uint8Array([123, 125]), 'sig')).rejects.toThrow('not stubbed');
 
     gateway.failures.refundPayment = new Error('declined');
-    await expect(gateway.refundPayment({ chargeId: 'ch_1' })).rejects.toThrow('declined');
+    await expect(gateway.refundPayment({ chargeId: 'ch_1', customerId: 'cus_1' })).rejects.toThrow('declined');
   });
 });

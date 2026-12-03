@@ -1,4 +1,5 @@
 import { AuthErrors } from '../errors';
+import { hashToken } from './Tokens';
 
 const HOUR_MS = 60 * 60 * 1000;
 
@@ -16,23 +17,24 @@ interface EmailVerificationTokenSnapshot {
   id: number;
   userId: number;
   email: string;
-  token: string;
+  /** SHA-256 of the token. The token itself exists only in the emailed link. */
+  tokenHash: string;
   expiresAt: Date;
   verifiedAt: Date | null;
   used: boolean;
   createdAt: Date;
 }
 
-/** A single-use token that proves ownership of an email. */
+/** A single-use token that proves ownership of an email. Only its digest is stored. */
 class EmailVerificationToken {
   private constructor(private state: EmailVerificationTokenSnapshot) {}
 
-  static create(userId: number, email: string, token: string, now: Date): EmailVerificationToken {
+  static create(userId: number, email: string, rawToken: string, now: Date): EmailVerificationToken {
     return new EmailVerificationToken({
       id: 0,
       userId,
       email,
-      token,
+      tokenHash: hashToken(rawToken),
       expiresAt: new Date(now.getTime() + EMAIL_VERIFICATION_TTL_MS),
       verifiedAt: null,
       used: false,
@@ -64,23 +66,24 @@ interface PasswordResetTokenSnapshot {
   id: number;
   userId: number;
   email: string;
-  token: string;
+  /** SHA-256 of the token. The token itself exists only in the emailed link. */
+  tokenHash: string;
   expiresAt: Date;
   used: boolean;
   usedAt: Date | null;
   createdAt: Date;
 }
 
-/** A single-use token that authorizes a password reset. */
+/** A single-use token that authorizes a password reset. Only its digest is stored. */
 class PasswordResetToken {
   private constructor(private state: PasswordResetTokenSnapshot) {}
 
-  static create(userId: number, email: string, token: string, now: Date): PasswordResetToken {
+  static create(userId: number, email: string, rawToken: string, now: Date): PasswordResetToken {
     return new PasswordResetToken({
       id: 0,
       userId,
       email,
-      token,
+      tokenHash: hashToken(rawToken),
       expiresAt: new Date(now.getTime() + PASSWORD_RESET_TTL_MS),
       used: false,
       usedAt: null,

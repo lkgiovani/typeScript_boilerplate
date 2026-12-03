@@ -78,7 +78,7 @@ describe('webhook effects', () => {
     return { ...harness, userId };
   }
 
-  test('checkout completed activates exactly the paid checkout', async () => {
+  test('a second checkout closes the first; completion activates exactly the paid one', async () => {
     const { checkout, deliver, gateway, userId } = await setup();
     gateway.nextCheckoutSessionId = 'cs_a';
     await checkout(userId, 'plan-a');
@@ -88,6 +88,7 @@ describe('webhook effects', () => {
     // The user pays the second session.
     const response = await deliver({
       type: GatewayEventType.CheckoutCompleted,
+      paymentSettled: true,
       gatewayEventId: 'evt_paid_b',
       gatewayCustomerRef: 'cus_mock_hook@example.com',
       gatewaySubscriptionRef: 'sub_b',
@@ -96,9 +97,10 @@ describe('webhook effects', () => {
 
     expect(response.statusCode).toBe(200);
     expect(await subscriptionRows()).toMatchObject([
-      { plan_id: 1, status: 'incomplete', gateway_subscription_id: null },
+      { plan_id: 1, status: 'expired', gateway_subscription_id: null },
       { plan_id: 2, status: 'active', gateway_subscription_id: 'sub_b' },
     ]);
+    expect(gateway.calls.expireCheckoutSession).toEqual(['cs_a']);
   });
 
   test('without a session reference the customer open checkout is activated', async () => {
@@ -107,6 +109,7 @@ describe('webhook effects', () => {
 
     await deliver({
       type: GatewayEventType.CheckoutCompleted,
+      paymentSettled: true,
       gatewayEventId: 'evt_legacy',
       gatewayCustomerRef: 'cus_mock_hook@example.com',
       gatewaySubscriptionRef: 'sub_legacy',
@@ -159,6 +162,7 @@ describe('webhook effects', () => {
     await checkout(userId, 'plan-a');
     const event = {
       type: GatewayEventType.CheckoutCompleted,
+      paymentSettled: true,
       gatewayEventId: 'evt_twice',
       gatewayCustomerRef: 'cus_mock_hook@example.com',
       gatewaySubscriptionRef: 'sub_once',

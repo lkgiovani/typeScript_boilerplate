@@ -1,4 +1,5 @@
 import { UnauthenticatedException } from '@shared/domain/exceptions/UnauthenticatedException';
+import type { BackgroundTasks } from '@shared/domain/providers/BackgroundTasks/BackgroundTasks';
 import type { CacheProvider } from '@shared/domain/providers/CacheProvider/CacheProvider';
 import type { EmailMessage, EmailProvider } from '@shared/domain/providers/EmailProvider/EmailProvider';
 import type { LoggerProvider } from '@shared/domain/providers/LoggerProvider/LoggerProvider';
@@ -8,6 +9,7 @@ import type { FastifyRequest } from 'fastify';
 
 function fakeCache(healthy = true): CacheProvider {
   const store = new Map<string, unknown>();
+  const counters = new Map<string, { count: number; resetAt: number }>();
 
   return {
     save: async (key, value) => {
@@ -18,6 +20,15 @@ function fakeCache(healthy = true): CacheProvider {
     exists: async key => store.has(key),
     invalidate: async key => {
       store.delete(key);
+    },
+    increment: async (key, windowMs) => {
+      if (!healthy) throw new Error('cache down');
+      const now = Date.now();
+      const current = counters.get(key);
+      const counter = current && current.resetAt > now ? current : { count: 0, resetAt: now + windowMs };
+      counter.count += 1;
+      counters.set(key, counter);
+      return { current: counter.count, ttlMs: counter.resetAt - now };
     },
     ping: async () => healthy,
   };
@@ -49,6 +60,26 @@ function fakeLogger(): LoggerProvider & { errors: LoggedEntry[]; warnings: Logge
 
 /** Runs the work without a transaction, for use case unit tests. */
 const inlineTx: TxManager = { withinTx: work => work() };
+
+/** Runs background tasks at once and lets the test wait for them (`idle`). */
+function fakeBackgroundTasks(): BackgroundTasks & { failures: unknown[] } {
+  const pending = new Set<Promise<void>>();
+  const failures: unknown[] = [];
+  return {
+    failures,
+    run: (_name, task) => {
+      const running: Promise<void> = task()
+        .catch(error => {
+          failures.push(error);
+        })
+        .finally(() => pending.delete(running));
+      pending.add(running);
+    },
+    idle: async () => {
+      while (pending.size > 0) await Promise.all(pending);
+    },
+  };
+}
 
 function fakeEmail(failing = false): EmailProvider & { sent: EmailMessage[] } {
   const sent: EmailMessage[] = [];
@@ -90,4 +121,4 @@ function fakeAuthenticator(): Authenticator {
   };
 }
 
-export { fakeAuthenticator, fakeCache, fakeEmail, fakeLogger, inlineTx };
+export { fakeAuthenticator, fakeBackgroundTasks, fakeCache, fakeEmail, fakeLogger, inlineTx };

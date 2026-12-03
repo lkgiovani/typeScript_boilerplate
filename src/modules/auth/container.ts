@@ -1,5 +1,5 @@
 import { appConfig } from '@config/app';
-import { jwtConfig } from '@config/auth';
+import { authPolicyConfig, jwtConfig } from '@config/auth';
 import { AuthenticateUseCase } from '@modules/auth/application/usecases/AuthenticateUseCase';
 import { ChangePasswordUseCase } from '@modules/auth/application/usecases/ChangePasswordUseCase';
 import { ConfirmEmailUseCase } from '@modules/auth/application/usecases/ConfirmEmailUseCase';
@@ -12,6 +12,7 @@ import type {
   LogoutInput,
   RefreshTokenInput,
   RegisterInput,
+  ResendVerificationInput,
   ResetPasswordInput,
   SessionOutput,
   TokensOutput,
@@ -21,6 +22,7 @@ import { LoginUseCase } from '@modules/auth/application/usecases/LoginUseCase';
 import { LogoutUseCase } from '@modules/auth/application/usecases/LogoutUseCase';
 import { RefreshTokenUseCase } from '@modules/auth/application/usecases/RefreshTokenUseCase';
 import { RegisterUseCase } from '@modules/auth/application/usecases/RegisterUseCase';
+import { ResendVerificationUseCase } from '@modules/auth/application/usecases/ResendVerificationUseCase';
 import { ResetPasswordUseCase } from '@modules/auth/application/usecases/ResetPasswordUseCase';
 import type { TokenClaims } from '@modules/auth/domain/models/Tokens';
 import type { TokenBlacklist, TokenProvider, VerificationMailer } from '@modules/auth/domain/providers/TokenProvider';
@@ -43,6 +45,7 @@ import { SECURITY_DEPENDENCIES as SECURITY } from '@modules/security/token';
 import { USERS_DEPENDENCIES as USERS } from '@modules/users/token';
 import type { UseCase } from '@shared/application/UseCase';
 import { useCaseProvider } from '@shared/container';
+import type { BackgroundTasks } from '@shared/domain/providers/BackgroundTasks/BackgroundTasks';
 import type { CacheProvider } from '@shared/domain/providers/CacheProvider/CacheProvider';
 import type { EmailProvider } from '@shared/domain/providers/EmailProvider/EmailProvider';
 import type { LoggerProvider } from '@shared/domain/providers/LoggerProvider/LoggerProvider';
@@ -77,6 +80,7 @@ container.register<VerificationMailer>(AUTH.VerificationMailer, {
 });
 
 const logger = (c: DependencyContainer) => c.resolve<LoggerProvider>(SHARED.Logger);
+const background = (c: DependencyContainer) => c.resolve<BackgroundTasks>(SHARED.BackgroundTasks);
 
 container.register<UseCase<RegisterInput, SessionOutput>>(
   AUTH.RegisterUseCase,
@@ -91,6 +95,7 @@ container.register<UseCase<RegisterInput, SessionOutput>>(
         c.resolve(AUTH.VerificationMailer),
         c.resolve(SHARED.TxManager),
         logger(c),
+        authPolicyConfig,
       ),
   ),
 );
@@ -106,6 +111,7 @@ container.register<UseCase<LoginInput, SessionOutput>>(
         c.resolve(AUTH.TokenProvider),
         c.resolve(AUTH.RefreshTokenRepository),
         logger(c),
+        authPolicyConfig,
       ),
   ),
 );
@@ -157,6 +163,21 @@ container.register<UseCase<ForgotPasswordInput, void>>(
         c.resolve(USERS.Accounts),
         c.resolve(AUTH.VerificationTokenRepository),
         c.resolve(AUTH.VerificationMailer),
+        background(c),
+      ),
+  ),
+);
+
+container.register<UseCase<ResendVerificationInput, void>>(
+  AUTH.ResendVerificationUseCase,
+  useCaseProvider(
+    'auth.resend_verification',
+    c =>
+      new ResendVerificationUseCase(
+        c.resolve(USERS.Accounts),
+        c.resolve(AUTH.VerificationTokenRepository),
+        c.resolve(AUTH.VerificationMailer),
+        background(c),
       ),
   ),
 );
@@ -169,6 +190,7 @@ container.register<UseCase<ResetPasswordInput, void>>(
       new ResetPasswordUseCase(
         c.resolve(AUTH.VerificationTokenRepository),
         c.resolve(USERS.Accounts),
+        c.resolve(AUTH.RefreshTokenRepository),
         c.resolve(SHARED.TxManager),
       ),
   ),
@@ -176,7 +198,16 @@ container.register<UseCase<ResetPasswordInput, void>>(
 
 container.register<UseCase<ChangePasswordInput, void>>(
   AUTH.ChangePasswordUseCase,
-  useCaseProvider('auth.change_password', c => new ChangePasswordUseCase(c.resolve(USERS.Accounts))),
+  useCaseProvider(
+    'auth.change_password',
+    c =>
+      new ChangePasswordUseCase(
+        c.resolve(USERS.Accounts),
+        c.resolve(AUTH.RefreshTokenRepository),
+        c.resolve(AUTH.VerificationTokenRepository),
+        c.resolve(SHARED.TxManager),
+      ),
+  ),
 );
 
 container.register<UseCase<AuthenticateInput, TokenClaims>>(
@@ -188,6 +219,7 @@ container.register<UseCase<AuthenticateInput, TokenClaims>>(
         c.resolve(AUTH.TokenProvider),
         c.resolve(AUTH.TokenBlacklist),
         c.resolve(SECURITY.BlockChecker),
+        c.resolve(USERS.Accounts),
       ),
   ),
 );
@@ -203,6 +235,7 @@ container.register<AuthController>(AUTH.AuthController, {
       c.resolve(AUTH.ForgotPasswordUseCase),
       c.resolve(AUTH.ResetPasswordUseCase),
       c.resolve(AUTH.ChangePasswordUseCase),
+      c.resolve(AUTH.ResendVerificationUseCase),
       {
         accessMaxAgeSeconds: jwtConfig.accessExpiryMinutes * 60,
         refreshMaxAgeSeconds: jwtConfig.refreshExpiryDays * 24 * 60 * 60,

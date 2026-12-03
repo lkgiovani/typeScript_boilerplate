@@ -117,17 +117,21 @@ HTTP Request
 
 | Método | Path | Descrição |
 |---|---|---|
-| `POST` | `/auth/register` | Cria a conta, abre a primeira sessão e envia o email de confirmação |
-| `POST` | `/auth/login` | Retorna access + refresh token |
+| `POST` | `/auth/register` | Cria a conta e envia o email de confirmação. Só abre sessão se `REQUIRE_EMAIL_VERIFICATION=false` |
+| `POST` | `/auth/login` | Retorna access + refresh token (403 `email not verified` antes da confirmação) |
 | `POST` | `/auth/refresh` | Troca o refresh token por um par novo (rotação com detecção de roubo) |
-| `POST` / `GET` | `/auth/confirm-email` | Confirma o email com o token recebido |
+| `GET` | `/auth/confirm-email` | Página do link do email: um formulário que faz o `POST` (abrir o link não altera nada) |
+| `POST` | `/auth/confirm-email` | Confirma o email com o token recebido (JSON ou formulário) |
+| `POST` | `/auth/resend-verification` | Reenvia o link de confirmação (resposta igual para qualquer email) |
 | `POST` | `/auth/forgot-password` | Envia o link de reset (emails desconhecidos respondem igual) |
-| `POST` | `/auth/reset-password` | Define a senha nova com o token de reset |
+| `GET` | `/auth/reset-password` | Página do link do email: formulário da senha nova |
+| `POST` | `/auth/reset-password` | Define a senha nova com o token de reset e encerra todas as sessões |
 | `POST` | `/auth/logout` | Revoga o access token (blacklist no Redis) e todos os refresh tokens |
-| `PUT` | `/auth/change-password` | Troca a senha do usuário autenticado |
+| `PUT` | `/auth/change-password` | Troca a senha do usuário autenticado e encerra todas as sessões |
 
 - **Refresh tokens** no Postgres: só o hash SHA-256 é salvo, cada token tem `family_id` e pode ser trocado uma vez. Reapresentar um token já usado revoga a família inteira e registra uma atividade `CRITICAL` no módulo security.
-- **Dois modos de entrega**: `Authorization: Bearer <token>` (mobile/API) ou, com o header `X-Auth-Mode: cookie`, cookies httpOnly `access_token` e `refresh_token` (web).
+- **Dois modos de entrega**: `Authorization: Bearer <token>` (mobile/API) ou, com o header `X-Auth-Mode: cookie`, cookies httpOnly `access_token` e `refresh_token` (web). Um refresh feito com o cookie sempre responde só com cookies.
+- **Tokens de confirmação e reset**: o banco guarda só o hash SHA-256; o token em claro existe apenas no link do email.
 
 ### Users (`/api/users`)
 
@@ -173,12 +177,14 @@ Política padrão: 3 atividades `CRITICAL` em 1h bloqueiam a conta por 24h (admi
 
 ## Banco
 
-10 migrations Flyway em `/migrations` (as mesmas do Go): `users`, `refresh_tokens`, `suspicious_activities` + `user_security_blocks`, `email_verification_tokens`, `password_reset_tokens`, `plans` + `subscriptions` + `payment_events`, `billing_customers`.
+12 migrations Flyway em `/migrations` (V1–V10 as mesmas do Go; V11 guarda o hash dos tokens de uso único; V12 permite uma assinatura aberta por usuário): `users`, `refresh_tokens`, `suspicious_activities` + `user_security_blocks`, `email_verification_tokens`, `password_reset_tokens`, `plans` + `subscriptions` + `payment_events`, `billing_customers`.
 
 ## Rodando
 
 ```bash
 cp .env.example .env
+# Preencha os segredos vazios do .env: JWT_ACCESS_SECRET e JWT_REFRESH_SECRET (`openssl rand -hex 32`, um para cada),
+# POSTGRES_PASSWORD, REDIS_PASSWORD e GRAFANA_ADMIN_PASSWORD. A API não sobe com segredos de exemplo.
 make infra     # postgres, redis, flyway (aplica migrations), mailhog, otel, grafana...
 bun install
 bun run dev
@@ -187,11 +193,26 @@ bun run dev
 | Serviço | URL |
 |---|---|
 | API | http://localhost:3333 |
-| Swagger | http://localhost:3333/docs |
+| Swagger | http://localhost:3333/docs (desligado em produção; `DOCS_ENABLED`) |
 | MailHog | http://localhost:8025 |
-| Grafana | http://localhost:3001 |
+| Grafana | http://localhost:3001 (usuário `admin`, senha `GRAFANA_ADMIN_PASSWORD`) |
 
-Stack completa em containers: `make start`. Com `PAYMENT_GATEWAY=mock` (padrão do `.env.example`) os pagamentos funcionam sem chaves do Stripe.
+Stack completa em containers: `make start`. Com `PAYMENT_GATEWAY=mock` (padrão do `.env.example`) os pagamentos funcionam sem chaves do Stripe. O mock é recusado com `NODE_ENV=production`; com `stripe`, `STRIPE_SECRET_KEY` e `STRIPE_WEBHOOK_SECRET` são obrigatórias. As portas do compose escutam só em `127.0.0.1`.
+
+### Configuração de segurança
+
+| Variável | Padrão | Efeito |
+|---|---|---|
+| `JWT_ACCESS_SECRET`, `JWT_REFRESH_SECRET` | — | Obrigatórias, ≥ 32 caracteres, diferentes entre si, sem valores de exemplo |
+| `REQUIRE_EMAIL_VERIFICATION` | `true` | Sem sessão até o email ser confirmado |
+| `CORS_ALLOWED_ORIGINS` | vazio | Origens que podem chamar a API do navegador (vazio = nenhuma) |
+| `ALLOWED_RETURN_ORIGINS` | origem de `APP_BASE_URL` | Origens aceitas em `success_url`, `cancel_url` e `return_url` |
+| `TRUSTED_PROXIES` | vazio | Proxies cujo `X-Forwarded-For` é aceito (IPs ou CIDRs) |
+| `RATE_LIMIT_MAX` | `100` | Requisições por minuto e por IP em todas as rotas (contadores no Redis) |
+| `RATE_LIMIT_AUTH_MAX` | `10` | Por minuto e por IP nas rotas de credenciais |
+| `RATE_LIMIT_ACCOUNT_MAX` | `10` | Tentativas por 15 min em uma mesma conta (login, reset, reenvio) |
+| `DOCS_ENABLED` | `false` em produção | Serve `/docs` |
+| `DATABASE_SSL`, `REDIS_TLS`, `SMTP_REQUIRE_TLS` | `true` em produção | TLS com verificação de certificado |
 
 ## Comandos
 
